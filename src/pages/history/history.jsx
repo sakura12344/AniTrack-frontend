@@ -1,72 +1,6 @@
-import { useState } from "react"
+import { useEffect, useState } from "react"
 import { Link } from "react-router-dom"
-
-const MOCK_HISTORY = [
-  {
-    id: 1,
-    title: "咒术回战 第二季",
-    coverImage: "https://picsum.photos/seed/jujutsu/300/400",
-    episode: "第18话",
-    progress: { watched: 18, total: 23 },
-    timestamp: new Date("2026-09-24T21:15:00"),
-  },
-  {
-    id: 2,
-    title: "葬送的芙莉莲",
-    coverImage: "https://picsum.photos/seed/frieren/300/400",
-    episode: "第12话",
-    progress: { watched: 12, total: 28 },
-    timestamp: new Date("2026-09-24T19:40:00"),
-  },
-  {
-    id: 3,
-    title: "间谍过家家",
-    coverImage: "https://picsum.photos/seed/spyfamily/300/400",
-    episode: "第24话",
-    progress: { watched: 24, total: 25 },
-    timestamp: new Date("2026-09-23T22:00:00"),
-  },
-  {
-    id: 4,
-    title: "鬼灭之刃 柱训练篇",
-    coverImage: "https://picsum.photos/seed/demonslayer/300/400",
-    episode: "第6话",
-    progress: { watched: 6, total: 8 },
-    timestamp: new Date("2026-09-23T20:10:00"),
-  },
-  {
-    id: 5,
-    title: "我推的孩子",
-    coverImage: "https://picsum.photos/seed/oshinoko/300/400",
-    episode: "第10话",
-    progress: { watched: 10, total: 11 },
-    timestamp: new Date("2026-09-22T21:30:00"),
-  },
-  {
-    id: 6,
-    title: "迷宫饭",
-    coverImage: "https://picsum.photos/seed/dungeonfood/300/400",
-    episode: "第20话",
-    progress: { watched: 20, total: 24 },
-    timestamp: new Date("2026-09-21T19:50:00"),
-  },
-  {
-    id: 7,
-    title: "进击的巨人 最终季",
-    coverImage: "https://picsum.photos/seed/aot/300/400",
-    episode: "第28话",
-    progress: { watched: 28, total: 30 },
-    timestamp: new Date("2026-09-20T23:00:00"),
-  },
-  {
-    id: 8,
-    title: "Bang Dream! It's MyGO!!!!!",
-    coverImage: "https://picsum.photos/seed/mygo/300/400",
-    episode: "第7话",
-    progress: { watched: 7, total: 13 },
-    timestamp: new Date("2026-09-18T20:20:00"),
-  },
-]
+import { fetchRecentHistory } from "../../api/user.js"
 
 function formatDateLabel(date) {
   const now = new Date()
@@ -81,15 +15,15 @@ function formatDateLabel(date) {
 }
 
 function groupByDate(items) {
-  const groups = []
   const map = new Map()
 
   for (const item of items) {
-    const key = formatDateLabel(item.timestamp)
+    const timestamp = new Date(item.timestamp)
+    const key = formatDateLabel(timestamp)
     if (!map.has(key)) {
-      map.set(key, { label: key, date: item.timestamp, items: [] })
+      map.set(key, { label: key, date: timestamp, items: [] })
     }
-    map.get(key).items.push(item)
+    map.get(key).items.push({ ...item, timestamp })
   }
 
   for (const group of map.values()) {
@@ -151,7 +85,7 @@ function ClockIcon({ className = "w-16 h-16" }) {
 }
 
 function ProgressBar({ watched, total }) {
-  const pct = Math.min((watched / total) * 100, 100)
+  const pct = total > 0 ? Math.min((watched / total) * 100, 100) : 0
   return (
     <div className="w-full">
       <div className="flex items-center justify-between text-[11px] text-[#64748b] mb-1.5">
@@ -172,7 +106,10 @@ function ProgressBar({ watched, total }) {
 
 function ContinueCard({ item }) {
   const [imgError, setImgError] = useState(false)
-  const pct = Math.min((item.progress.watched / item.progress.total) * 100, 100)
+  const pct =
+    item.progress.total > 0
+      ? Math.min((item.progress.watched / item.progress.total) * 100, 100)
+      : 0
 
   return (
     <Link
@@ -256,8 +193,8 @@ function HistoryItem({ item }) {
   )
 }
 
-function HistoryTimeline() {
-  const groups = groupByDate(MOCK_HISTORY)
+function HistoryTimeline({ items }) {
+  const groups = groupByDate(items)
 
   return (
     <div className="relative">
@@ -288,11 +225,45 @@ function HistoryTimeline() {
 }
 
 function History() {
-  const hasData = MOCK_HISTORY.length > 0
-  const totalEpisodes = MOCK_HISTORY.reduce(
-    (sum, i) => sum + i.progress.watched,
-    0,
-  )
+  const [items, setItems] = useState([])
+  const [loading, setLoading] = useState(true)
+  const [error, setError] = useState("")
+  const [retryKey, setRetryKey] = useState(0)
+
+  useEffect(() => {
+    let cancelled = false
+
+    fetchRecentHistory()
+      .then((records) => {
+        if (cancelled) return
+        setItems(
+          records.map((record) => {
+            const watched = Number(record.currentEpisode) || 0
+            const total = Number(record.episodes) || 0
+            return {
+              ...record,
+              episode: watched > 0 ? `第${watched}话` : "尚未记录集数",
+              progress: { watched, total },
+              timestamp: record.lastWatchedAt,
+            }
+          }),
+        )
+      })
+      .catch((err) => {
+        console.error("获取观看历史失败:", err)
+        if (!cancelled) setError(err?.message || "获取观看历史失败，请稍后重试")
+      })
+      .finally(() => {
+        if (!cancelled) setLoading(false)
+      })
+
+    return () => {
+      cancelled = true
+    }
+  }, [retryKey])
+
+  const hasData = items.length > 0
+  const totalEpisodes = items.reduce((sum, item) => sum + item.progress.watched, 0)
 
   return (
     <div className="min-h-screen p-4 sm:p-8">
@@ -305,11 +276,32 @@ function History() {
             </h1>
           </div>
           <p className="text-sm text-[#64748b]">
-            共 {MOCK_HISTORY.length} 部，累计观看 {totalEpisodes} 集
+            {loading ? "正在加载观看历史..." : `共 ${items.length} 部，累计观看 ${totalEpisodes} 集`}
           </p>
         </header>
 
-        {!hasData ? (
+        {error && (
+          <div role="alert" className="rounded-xl border border-red-200 bg-red-50 p-4 text-sm text-red-700">
+            {error}
+            <button
+              type="button"
+              onClick={() => {
+                setError("")
+                setLoading(true)
+                setRetryKey((key) => key + 1)
+              }}
+              className="ml-3 font-medium underline"
+            >
+              重试
+            </button>
+          </div>
+        )}
+
+        {loading && (
+          <div className="py-16 text-center text-sm text-[#94a3b8]">正在加载观看历史...</div>
+        )}
+
+        {!loading && !error && !hasData ? (
           <div className="text-center py-24 text-[#94a3b8]">
             <ClockIcon className="w-16 h-16 mx-auto mb-4 text-sky-300" />
             <p className="text-base text-[#0f172a]">暂无观看记录</p>
@@ -322,7 +314,7 @@ function History() {
               去逛逛
             </Link>
           </div>
-        ) : (
+        ) : !loading && !error ? (
           <>
             <section className="mb-10">
               <h2 className="text-base font-semibold text-[#0f172a] mb-4 flex items-center gap-2 font-display">
@@ -330,7 +322,7 @@ function History() {
                 继续观看
               </h2>
               <div className="flex gap-4 overflow-x-auto pb-2 -mx-4 px-4 overscroll-x-contain">
-                {MOCK_HISTORY.map((item) => (
+                {items.map((item) => (
                   <ContinueCard key={`cw-${item.id}`} item={item} />
                 ))}
               </div>
@@ -341,10 +333,10 @@ function History() {
                 <span className="inline-block w-1.5 h-1.5 rounded-full bg-sky-500" />
                 全部记录
               </h2>
-              <HistoryTimeline />
+              <HistoryTimeline items={items} />
             </section>
           </>
-        )}
+        ) : null}
       </main>
     </div>
   )

@@ -1,4 +1,4 @@
-import axios from "axios"
+﻿import axios from "axios"
 
 const api = axios.create({
   baseURL: import.meta.env.VITE_API_BASE_URL || "/api",
@@ -6,13 +6,19 @@ const api = axios.create({
   headers: { "Content-Type": "application/json" },
 })
 
-// ──────────────────────────────────────────────
-//  请求拦截器：注入 access token
-// ──────────────────────────────────────────────
+const getAccessToken = () => localStorage.getItem("auth_token")
+const getRefreshToken = () => localStorage.getItem("refresh_token")
+const clearAuthState = () => {
+  localStorage.removeItem("auth_token")
+  localStorage.removeItem("refresh_token")
+  localStorage.removeItem("currentUser")
+}
+
 api.interceptors.request.use(
   (config) => {
-    const token = localStorage.getItem("auth_token")
+    const token = getAccessToken()
     if (token) {
+      config.headers = config.headers || {}
       config.headers.Authorization = `Bearer ${token}`
     }
     return config
@@ -20,20 +26,15 @@ api.interceptors.request.use(
   (error) => Promise.reject(error),
 )
 
-// ──────────────────────────────────────────────
-//  响应拦截器：401 自动刷新令牌
-// ──────────────────────────────────────────────
 let isRefreshing = false
 let refreshQueue = []
 
 api.interceptors.response.use(
   (response) => response,
   async (error) => {
-    const originalRequest = error.config
+    const originalRequest = error.config || {}
 
-    // 401 且尚未重试过 → 尝试刷新令牌
     if (error.response?.status === 401 && !originalRequest._retry) {
-      // 正在刷新中 → 将请求加入队列等待
       if (isRefreshing) {
         return new Promise((resolve, reject) => {
           refreshQueue.push({ resolve, reject, config: originalRequest })
@@ -44,19 +45,17 @@ api.interceptors.response.use(
       isRefreshing = true
 
       try {
-        const refreshToken = localStorage.getItem("refresh_token")
+        const refreshToken = getRefreshToken()
         if (!refreshToken) throw new Error("无刷新令牌")
 
-        // 使用原始 axios 避免再次触发拦截器
-        const baseURL = api.defaults.baseURL
-        const res = await axios.post(`${baseURL}/auth/refresh`, {
+        const response = await axios.post(`${api.defaults.baseURL}/user/refresh-token`, {
           refreshToken,
         })
 
-        // 兼容 { code, data: { token, refreshToken } } 和直接响应
-        const body = res.data?.data || res.data
-        const newToken = body.token
-        const newRefreshToken = body.refreshToken
+        const payload = response.data?.data ?? response.data ?? {}
+        const newToken = payload.accessToken ?? payload.token ?? payload.access_token
+        const newRefreshToken =
+          payload.refreshToken ?? payload.refresh_token ?? payload.refreshToken
 
         if (!newToken) throw new Error("刷新令牌响应格式异常")
 
@@ -65,42 +64,36 @@ api.interceptors.response.use(
           localStorage.setItem("refresh_token", newRefreshToken)
         }
 
-        // 更新原始请求的 Authorization
+        originalRequest.headers = originalRequest.headers || {}
         originalRequest.headers.Authorization = `Bearer ${newToken}`
 
-        // 重放队列中等待的请求
-        refreshQueue.forEach(({ resolve: r, reject: j, config: cfg }) => {
-          cfg.headers.Authorization = `Bearer ${newToken}`
-          r(api(cfg))
+        refreshQueue.forEach(({ resolve, config }) => {
+          config.headers = config.headers || {}
+          config.headers.Authorization = `Bearer ${newToken}`
+          resolve(api(config))
         })
         refreshQueue = []
 
-        // 重试原始请求
         return api(originalRequest)
       } catch (refreshError) {
-        // 刷新失败 → 清理全部登录状态
-        localStorage.removeItem("auth_token")
-        localStorage.removeItem("refresh_token")
-        localStorage.removeItem("currentUser")
+        clearAuthState()
 
-        // 拒绝队列中所有请求
-        refreshQueue.forEach(({ reject: j }) => {
-          j({ status: 401, message: "登录已过期，请重新登录" })
+        refreshQueue.forEach(({ reject }) => {
+          reject({ status: 401, message: "登录已过期，请重新登录" })
         })
         refreshQueue = []
 
-        // 跳转登录页
         window.location.href = "/login"
         return Promise.reject({
           status: 401,
           message: "登录已过期，请重新登录",
+          cause: refreshError,
         })
       } finally {
         isRefreshing = false
       }
     }
 
-    // ── 非 401 或已是重试请求的错误处理 ──
     if (error.code === "ECONNABORTED") {
       return Promise.reject({ status: 0, message: "请求超时，请稍后重试" })
     }
@@ -110,8 +103,8 @@ api.interceptors.response.use(
         message: "网络异常，请检查网络连接后重试",
       })
     }
-    const { status, data } = error.response
 
+    const { status, data } = error.response
     const message =
       data?.message ||
       data?.error?.message ||
@@ -127,7 +120,7 @@ api.interceptors.response.use(
       }[status] ||
       "系统繁忙，请稍后重试"
 
-    return Promise.reject({ status, message, errorBody: data?.error || null })
+    return Promise.reject({ status, message, errorBody: data?.error || data || null })
   },
 )
 

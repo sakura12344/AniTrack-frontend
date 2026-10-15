@@ -1,269 +1,438 @@
 import api from "./api.js"
 
-/**
- * 读取用户偏好设置
- * GET /api/user/{userId}/preferences
- */
-async function fetchPreferences(userId) {
-  const response = await api.get(`/user/${userId}/preferences`)
-  // response.data = { code: 200, message: "success", data: { adultFilter, excludeUnlicensed } }
-  return response.data.data
+const favoriteAniListIdsCache = new Map()
+const favoriteAniListIdsRequests = new Map()
+
+function unwrapResponseData(payload) {
+  if (payload && typeof payload === "object" && "data" in payload) {
+    return payload.data
+  }
+  return payload
 }
 
-/**
- * 保存用户偏好设置（只传要改的字段即可）
- * PUT /api/user/{userId}/preferences
- */
-async function savePreferences(userId, data) {
-  const response = await api.put(`/user/${userId}/preferences`, data)
-  // response.data = { code: 200, message: "success", data: { adultFilter, excludeUnlicensed } }
-  return response.data.data
+function getCurrentUserId() {
+  try {
+    const raw = localStorage.getItem("currentUser")
+    if (!raw) return null
+    const user = JSON.parse(raw)
+    return user?.userId ?? user?.id ?? null
+  } catch {
+    return null
+  }
 }
 
-/**
- * 标准化收藏条目：后端返回的 id 可能是数据库自增主键，
- * 真正的 AniList ID 在 animeId 或 anime.id 中，
- * 同时将嵌套的 anime 对象展开到顶层，便于消费方直接使用 title / coverImage 等字段。
- */
 function normalizeCollectionItem(item) {
   if (!item) return item
-  // 取出真正的 AniList anime ID
-  const realId = item.animeId ?? item.anime?.id
-  if (!realId) return item // 没有 animeId，说明已经是标准格式
-
-  // 展开嵌套的 anime 对象（如 { id, title, coverImage, genres, episodes }）
-  // 注意：item 必须在 animeData 之后展开，确保 currentEpisode、watchStatus 等
-  // 库级字段不被 anime 对象的字段覆盖
   const animeData = item.anime || {}
-  return {
+  const realId =
+    animeData.anilistId ?? item.animeId ?? animeData.id ?? item.id
+  if (!realId) return item
+
+  const rawGenres = animeData.genres ?? item.genres ?? []
+  const normalized = {
     ...animeData,
     ...item,
     id: realId,
-    // 移除冗余字段避免混乱
-    animeId: undefined,
+    animeId: realId,
+    databaseAnimeId: animeData.id ?? item.databaseAnimeId,
+    title: animeData.title ?? animeData.originalTitle ?? item.title,
+    coverImage: animeData.coverImage ?? animeData.coverUrl ?? item.coverImage,
+    episodes: animeData.episodes ?? animeData.episodeCount ?? item.episodes,
+    duration: animeData.duration ?? item.duration,
+    statusDesc: animeData.statusDesc ?? animeData.status ?? item.statusDesc,
+    genres: Array.isArray(rawGenres)
+      ? rawGenres
+          .map((genre) => (typeof genre === "string" ? genre : genre?.name))
+          .filter(Boolean)
+      : rawGenres,
     anime: undefined,
   }
+
+  if (typeof rawGenres === "string") {
+    normalized.genres = rawGenres.split(",").filter(Boolean)
+  }
+
+  return normalized
 }
 
-/**
- * 获取收藏列表（分页，按收藏时间倒序）
- * GET /api/me/collection?page=1&pageSize=20
- *
- * 兼容多种响应格式：
- *   格式A: { code, message, data: { items, ... } }
- *   格式B: { items, currentPage, lastPage, total }
- *   格式C: { content, number, totalPages, totalElements }  (Spring Page)
- *   格式D: 直接数组
- */
+function normalizePageResult(payload, page = 1) {
+  const data = unwrapResponseData(payload) ?? {}
+
+  if (Array.isArray(data)) {
+    return {
+      items: data.map(normalizeCollectionItem),
+      currentPage: page,
+      lastPage: 1,
+      total: data.length,
+    }
+  }
+
+  const items = Array.isArray(data.content) ? data.content : Array.isArray(data.items) ? data.items : []
+  const pageNumber =
+    typeof data.currentPage === "number"
+      ? data.currentPage
+      : typeof data.number === "number"
+        ? data.number + 1
+        : page
+  const totalPages =
+    typeof data.lastPage === "number"
+      ? data.lastPage
+      : typeof data.totalPages === "number"
+        ? data.totalPages
+        : 1
+  const total =
+    typeof data.total === "number"
+      ? data.total
+      : typeof data.totalElements === "number"
+        ? data.totalElements
+        : items.length
+
+  return {
+    items: items.map(normalizeCollectionItem),
+    currentPage: pageNumber,
+    lastPage: totalPages,
+    total,
+  }
+}
+
+async function fetchPreferences(userId = getCurrentUserId()) {
+  if (!userId) return null
+  const response = await api.get(`/user/${userId}/preferences`)
+  return unwrapResponseData(response.data)
+}
+
+async function savePreferences(userId = getCurrentUserId(), data) {
+  if (!userId) return null
+  const response = await api.put(`/user/${userId}/preferences`, data)
+  return unwrapResponseData(response.data)
+}
+
 async function fetchCollection(page = 1, pageSize = 100) {
-  const response = await api.get("/me/collection", {
-    params: { page, pageSize: Math.min(pageSize, 100) },
+  const userId = getCurrentUserId()
+  if (!userId) return { items: [], currentPage: 1, lastPage: 1, total: 0 }
+
+  const response = await api.get(`/user-anime/user/${userId}/favorites`, {
+    params: { page: Math.max(0, Number(page) - 1), size: Math.min(Number(pageSize) || 20, 100) },
   })
 
-  // 兼容外层包装：如果有 code/data 结构则剥开
-  let raw = response.data
-  if (raw && typeof raw === "object" && "code" in raw && "data" in raw) {
-    raw = raw.data
-  }
-  if (!raw) return { items: [], currentPage: 1, lastPage: 1, total: 0 }
-
-  // 情况 D：直接数组
-  if (Array.isArray(raw)) {
-    return {
-      items: raw.map(normalizeCollectionItem),
-      currentPage: 1,
-      lastPage: 1,
-      total: raw.length,
-    }
-  }
-
-  // 情况 B / C：提取 items 或 content
-  const items = raw.items ?? raw.content
-  if (Array.isArray(items)) {
-    return {
-      items: items.map(normalizeCollectionItem),
-      currentPage:
-        raw.currentPage ?? (raw.number != null ? raw.number + 1 : page),
-      lastPage: raw.lastPage ?? raw.totalPages ?? 1,
-      total: raw.total ?? raw.totalElements ?? items.length,
-    }
-  }
-
-  return { items: [], currentPage: 1, lastPage: 1, total: 0 }
+  return normalizePageResult(response.data, Number(page) || 1)
 }
 
-/**
- * 切换收藏/取消收藏
- * POST /api/me/collection/{animeId}
- * 已收藏则取消，未收藏则添加
- */
+async function fetchFavoriteAniListIds() {
+  const userId = getCurrentUserId()
+  if (!userId) return []
+
+  const cacheKey = String(userId)
+  if (favoriteAniListIdsCache.has(cacheKey)) {
+    return [...favoriteAniListIdsCache.get(cacheKey)]
+  }
+  if (favoriteAniListIdsRequests.has(cacheKey)) {
+    return [...(await favoriteAniListIdsRequests.get(cacheKey))]
+  }
+
+  const request = api
+    .get(`/user-anime/user/${userId}/favorite-anilist-ids`)
+    .then((response) => {
+      const ids = unwrapResponseData(response.data)
+      if (!Array.isArray(ids)) {
+        throw new Error("收藏 ID 响应格式异常")
+      }
+      const normalizedIds = ids.map(String)
+      favoriteAniListIdsCache.set(cacheKey, new Set(normalizedIds))
+      return normalizedIds
+    })
+    .finally(() => {
+      favoriteAniListIdsRequests.delete(cacheKey)
+    })
+  favoriteAniListIdsRequests.set(cacheKey, request)
+  return [...(await request)]
+}
+
 async function toggleCollection(animeId) {
-  const response = await api.post(`/me/collection/${animeId}`)
-  // response.data = { code: 200, message: "success", data: { collected: true/false } }
-  return response.data.data
+  const userId = getCurrentUserId()
+  if (!userId || !animeId) {
+    return null
+  }
+
+  const response = await api.post(`/user-anime/user/${userId}/anime/${animeId}/favorite`)
+  const result = unwrapResponseData(response.data)
+  const cacheKey = String(userId)
+  const cachedIds = favoriteAniListIdsCache.get(cacheKey)
+  if (cachedIds && result) {
+    if (result.isFavorite) {
+      cachedIds.add(String(animeId))
+    } else {
+      cachedIds.delete(String(animeId))
+    }
+  }
+  return result
 }
 
-/**
- * 获取观影记录库（支持 watchStatus 等过滤参数）
- * GET /api/me/library
- *
- * 兼容多种响应格式：
- *   格式A: { code, message, data: { items, ... } }
- *   格式B: { items, currentPage, lastPage, total }
- *   格式C: { content, number, totalPages, totalElements }  (Spring Page)
- *   格式D: 直接数组
- */
 async function fetchLibrary(params = {}) {
-  const response = await api.get("/me/library", { params })
+  const userId = getCurrentUserId()
+  if (!userId) return { items: [], currentPage: 1, lastPage: 1, total: 0 }
 
-  // 兼容外层包装：如果有 code/data 结构则剥开
-  let raw = response.data
-  if (raw && typeof raw === "object" && "code" in raw && "data" in raw) {
-    raw = raw.data
-  }
-  if (!raw) return { items: [], currentPage: 1, lastPage: 1, total: 0 }
+  const page = Number(params.page ?? 1)
+  const size = Number(params.size ?? params.pageSize ?? 20)
+  const requestParams = { page: Math.max(0, page - 1), size: Math.min(size, 100) }
 
-  // 情况 D：直接数组
-  if (Array.isArray(raw)) {
-    return {
-      items: raw.map(normalizeCollectionItem),
-      currentPage: 1,
-      lastPage: 1,
-      total: raw.length,
-    }
-  }
+  if (params.status) requestParams.status = params.status
+  if (params.sort) requestParams.sort = params.sort
 
-  // 情况 B / C：提取 items 或 content
-  const items = raw.items ?? raw.content
-  if (Array.isArray(items)) {
-    return {
-      items: items.map(normalizeCollectionItem),
-      currentPage: raw.currentPage ?? (raw.number != null ? raw.number + 1 : 1),
-      lastPage: raw.lastPage ?? raw.totalPages ?? 1,
-      total: raw.total ?? raw.totalElements ?? items.length,
-    }
-  }
+  const response = await api.get(`/user-anime/user/${userId}`, {
+    params: requestParams,
+  })
 
-  return { items: [], currentPage: 1, lastPage: 1, total: 0 }
+  return normalizePageResult(response.data, page)
 }
 
-/**
- * 添加/更新观影记录（可同时设置收藏）
- * POST /api/me/library
- */
+async function fetchAllLibraryRecords(pageSize = 100) {
+  const records = []
+  let page = 1
+
+  while (true) {
+    const result = await fetchLibrary(page, pageSize)
+    records.push(...result.items)
+    if (page >= result.lastPage) break
+    page += 1
+  }
+
+  return records
+}
+
+async function fetchRecentHistory(pageSize = 100) {
+  const userId = getCurrentUserId()
+  if (!userId) return []
+
+  const records = []
+  let page = 0
+
+  while (true) {
+    const response = await api.get(`/user-anime/user/${userId}/recent`, {
+      params: { page, size: Math.min(Number(pageSize) || 100, 100) },
+    })
+    const result = normalizePageResult(response.data, page + 1)
+    records.push(...result.items)
+    if (page + 1 >= result.lastPage) break
+    page += 1
+  }
+
+  return records.filter((record) => record.lastWatchedAt)
+}
+
+function normalizeAnimeReference(value) {
+  if (value === null || value === undefined || value === "") return null
+
+  if (typeof value === "string") {
+    const trimmed = value.trim()
+    if (!trimmed) return null
+    return /^\d+$/.test(trimmed) ? Number(trimmed) : trimmed
+  }
+
+  return value
+}
+
 async function saveLibraryRecord(data) {
-  const response = await api.post("/me/library", data)
-  // response.data = { code: 200, message: "success", data: { ... } }
-  return response.data.data
+  const userId = getCurrentUserId()
+  const rawAnimeId = normalizeAnimeReference(data?.animeId ?? data?.anilistId)
+  if (!userId || rawAnimeId === null || rawAnimeId === undefined) {
+    return null
+  }
+
+  const isAniListId = Number.isInteger(rawAnimeId) || (typeof rawAnimeId === "string" && /^\d+$/.test(rawAnimeId))
+  const response = await api.post("/user-anime", {
+    userId,
+    ...(isAniListId ? { anilistId: Number(rawAnimeId) } : { animeId: rawAnimeId }),
+    watchStatus: data.watchStatus,
+    currentEpisode: data.currentEpisode,
+  })
+  return unwrapResponseData(response.data)
 }
 
-/**
- * 获取用户观影库记录（包含 currentEpisode 进度）
- * GET /api/me/library
- * 返回所有状态的记录，不限于 WATCHING
- */
 async function fetchLibraryRecord(animeId) {
-  const response = await api.get(`/me/library/${animeId}`)
-  let raw = response.data
-  if (raw && typeof raw === "object" && "code" in raw && "data" in raw) {
-    raw = raw.data
-  }
-  if (!raw) return null
-  // 新接口直接返回单条记录对象，不需要从数组取
-  return normalizeCollectionItem(raw)
+  const userId = getCurrentUserId()
+  if (!userId || !animeId) return null
+
+  const response = await api.get(`/user-anime/user/${userId}/anime/${animeId}`)
+  return normalizeCollectionItem(unwrapResponseData(response.data))
 }
 
-/**
- * 更新观看进度
- * POST /api/me/library/{animeId}/progress
- * { "progress": 15 }
- */
+async function fetchAnimeNote(animeId) {
+  const userId = getCurrentUserId()
+  if (!userId || !animeId) return { note: "", noteImages: [] }
+
+  const response = await api.get(`/user-anime/user/${userId}/anime/${animeId}`)
+  const record = unwrapResponseData(response.data) ?? {}
+
+  return {
+    note: typeof record.note === "string" ? record.note : "",
+    noteImages: Array.isArray(record.noteImages)
+      ? record.noteImages.filter(Boolean)
+      : [],
+  }
+}
+
+async function saveAnimeNote(animeId, note) {
+  const userId = getCurrentUserId()
+  if (!userId || !animeId) return null
+
+  const response = await api.put(`/user-anime/user/${userId}/anime/${animeId}/note`, {
+    note: typeof note === "string" ? note : "",
+  })
+  return unwrapResponseData(response.data)
+}
+
+async function updateUserAnimeRating(databaseAnimeId, rating) {
+  const userId = getCurrentUserId()
+  if (!userId || !databaseAnimeId) {
+    throw new Error("缺少用户或番剧记录，无法保存评分")
+  }
+
+  const response = await api.put(
+    `/user-anime/user/${userId}/anime/${databaseAnimeId}/rating`,
+    { rating: Number(rating) },
+  )
+  return unwrapResponseData(response.data)
+}
+
+async function addAnimeNoteImage(animeId, imageUrl) {
+  const userId = getCurrentUserId()
+  if (!userId || !animeId || !imageUrl) return null
+
+  const response = await api.post(
+    `/user-anime/user/${userId}/anime/${animeId}/note-images`,
+    { imageUrl }
+  )
+  return unwrapResponseData(response.data)
+}
+
+async function ensureUserAnimeRecord(animeId) {
+  const userId = getCurrentUserId()
+  if (!userId || !animeId) return null
+
+  try {
+    const existing = await fetchLibraryRecord(animeId)
+    if (existing) return existing
+  } catch {
+    // 记录不存在时再自动创建
+  }
+
+  const normalizedAnimeId = normalizeAnimeReference(animeId)
+  const payload = Number.isInteger(normalizedAnimeId) || (typeof normalizedAnimeId === "string" && /^\d+$/.test(normalizedAnimeId))
+    ? { anilistId: Number(normalizedAnimeId) }
+    : { animeId: normalizedAnimeId }
+
+  return saveLibraryRecord(payload)
+}
+
+async function uploadAnimeNoteImage(animeId, file) {
+  const userId = getCurrentUserId()
+  if (!userId || !animeId || !file || !file.type.startsWith("image/")) return null
+
+  await ensureUserAnimeRecord(animeId)
+
+  const formData = new FormData()
+  formData.append("file", file)
+
+  const response = await api.post(
+    `/user-anime/user/${userId}/anime/${animeId}/note-images`,
+    formData,
+    {
+      headers: { "Content-Type": "multipart/form-data" },
+    }
+  )
+
+  return unwrapResponseData(response.data)
+}
+
+async function removeAnimeNoteImage(animeId, imageUrl) {
+  const userId = getCurrentUserId()
+  if (!userId || !animeId || !imageUrl) return null
+
+  const response = await api.delete(
+    `/user-anime/user/${userId}/anime/${animeId}/note-images`,
+    { data: { imageUrl } }
+  )
+  return unwrapResponseData(response.data)
+}
+
+async function clearAnimeNoteImages(animeId) {
+  const userId = getCurrentUserId()
+  if (!userId || !animeId) return null
+
+  const response = await api.delete(
+    `/user-anime/user/${userId}/anime/${animeId}/note-images/all`
+  )
+  return unwrapResponseData(response.data)
+}
+
 async function updateWatchProgress(animeId, progress) {
-  const response = await api.post(`/me/library/${animeId}/progress`, {
-    progress,
+  const userId = getCurrentUserId()
+  if (!userId || !animeId) return null
+
+  const response = await api.put(`/user-anime/user/${userId}/anime/${animeId}/episode`, {
+    episode: Number(progress),
   })
-  return response.data.data
+  return unwrapResponseData(response.data)
 }
 
-/**
- * 获取收藏列表（轻量级，只返回展示所需字段）
- * GET /me/favorites?page=1&pageSize=20
- * 返回：{ items: [{ id, coverImage, title, genres, episodes }], currentPage, lastPage, total }
- */
+async function updateLastWatchedAt(databaseAnimeId) {
+  const userId = getCurrentUserId()
+  if (!userId || !databaseAnimeId) return null
+
+  const response = await api.put(
+    `/user-anime/user/${userId}/anime/${databaseAnimeId}/last-watched-at`,
+  )
+  return unwrapResponseData(response.data)
+}
+
 async function fetchFavorites(page = 1, pageSize = 20) {
-  const response = await api.get("/me/favorites", {
-    params: { page, pageSize },
+  const userId = getCurrentUserId()
+  if (!userId) return { items: [], currentPage: 1, lastPage: 1, total: 0 }
+
+  const response = await api.get(`/user-anime/user/${userId}/favorites`, {
+    params: { page: Math.max(0, Number(page) - 1), size: Math.min(Number(pageSize) || 20, 100) },
   })
-  let raw = response.data
-  if (raw && typeof raw === "object" && "code" in raw && "data" in raw) {
-    raw = raw.data
-  }
-  if (!raw) return { items: [], currentPage: 1, lastPage: 1, total: 0 }
 
-  const items = raw.items ?? []
-  if (Array.isArray(items)) {
-    return {
-      items: items.map((item) => ({
-        ...item,
-        // genres 后端返回逗号分隔字符串，转为数组
-        genres:
-          typeof item.genres === "string"
-            ? item.genres.split(",").filter(Boolean)
-            : item.genres,
-      })),
-      currentPage: raw.currentPage ?? page,
-      lastPage: raw.lastPage ?? 1,
-      total: raw.total ?? items.length,
-    }
-  }
-
-  return { items: [], currentPage: 1, lastPage: 1, total: 0 }
+  return normalizePageResult(response.data, Number(page) || 1)
 }
 
-/**
- * 获取追番列表（轻量级卡片，只返回展示所需字段）
- * GET /me/watching/cards?page=1&pageSize=20
- * 返回：{ items: [{ id, coverImage, title, genres, episodes }], currentPage, lastPage, total }
- */
 async function fetchWatchingCards(page = 1, pageSize = 20) {
-  const response = await api.get("/me/watching/cards", {
-    params: { page, pageSize },
+  const userId = getCurrentUserId()
+  if (!userId) return { items: [], currentPage: 1, lastPage: 1, total: 0 }
+
+  const response = await api.get(`/user-anime/user/${userId}/status`, {
+    params: {
+      status: "WATCHING",
+      page: Math.max(0, Number(page) - 1),
+      size: Math.min(Number(pageSize) || 20, 100),
+    },
   })
-  let raw = response.data
-  if (raw && typeof raw === "object" && "code" in raw && "data" in raw) {
-    raw = raw.data
-  }
-  if (!raw) return { items: [], currentPage: 1, lastPage: 1, total: 0 }
 
-  const items = raw.items ?? []
-  if (Array.isArray(items)) {
-    return {
-      items: items.map((item) => ({
-        ...item,
-        // genres 后端返回逗号分隔字符串，转为数组
-        genres:
-          typeof item.genres === "string"
-            ? item.genres.split(",").filter(Boolean)
-            : item.genres,
-      })),
-      currentPage: raw.currentPage ?? page,
-      lastPage: raw.lastPage ?? 1,
-      total: raw.total ?? items.length,
-    }
-  }
-
-  return { items: [], currentPage: 1, lastPage: 1, total: 0 }
+  return normalizePageResult(response.data, Number(page) || 1)
 }
 
 export {
   fetchPreferences,
   savePreferences,
   fetchCollection,
+  fetchFavoriteAniListIds,
   toggleCollection,
   fetchLibrary,
+  fetchAllLibraryRecords,
+  fetchRecentHistory,
   saveLibraryRecord,
   fetchLibraryRecord,
+  fetchAnimeNote,
+  saveAnimeNote,
+  updateUserAnimeRating,
+  addAnimeNoteImage,
+  ensureUserAnimeRecord,
+  uploadAnimeNoteImage,
+  removeAnimeNoteImage,
+  clearAnimeNoteImages,
   updateWatchProgress,
+  updateLastWatchedAt,
   fetchFavorites,
   fetchWatchingCards,
 }

@@ -1,49 +1,92 @@
 import api from "./api.js"
 
-/**
- * 浏览全部动漫（支持分页、搜索、类型筛选）
- * GET /anilist/browse
- */
+function unwrapResponseData(payload) {
+  if (payload && typeof payload === "object" && "data" in payload) {
+    return payload.data
+  }
+  return payload
+}
+
+function normalizePageResult(payload, page = 1) {
+  const data = unwrapResponseData(payload) ?? {}
+
+  if (Array.isArray(data)) {
+    return {
+      items: data,
+      currentPage: page,
+      lastPage: 1,
+      total: data.length,
+    }
+  }
+
+  const items = Array.isArray(data.content) ? data.content : Array.isArray(data.items) ? data.items : []
+  const currentPage =
+    typeof data.currentPage === "number"
+      ? data.currentPage
+      : typeof data.number === "number"
+        ? data.number + 1
+        : page
+  const lastPage =
+    typeof data.lastPage === "number"
+      ? data.lastPage
+      : typeof data.totalPages === "number"
+        ? data.totalPages
+        : 1
+  const total =
+    typeof data.total === "number"
+      ? data.total
+      : typeof data.totalElements === "number"
+        ? data.totalElements
+        : items.length
+
+  return { items, currentPage, lastPage, total }
+}
+
 async function browseAnime(
   {
     page = 1,
     perPage = 20,
     keyword,
     genre,
+    seasonYear,
+    season,
+    status,
     adultFilter,
     excludeUnlicensed,
   } = {},
   signal,
 ) {
-  const params = { page, per_page: perPage }
-  if (keyword) params.keyword = keyword
-  if (genre) params.genre = genre
-  if (adultFilter) params.adultFilter = adultFilter
-  if (excludeUnlicensed !== undefined)
-    params.excludeUnlicensed = excludeUnlicensed
+  const normalizedPage = Math.max(1, Number(page) || 1)
+  const normalizedSize = Math.max(1, Number(perPage) || 20)
 
-  const response = await api.get("/anilist/browse", { params, signal })
-  // response.data = { code: 200, message: "success", data: { items, currentPage, lastPage, hasNextPage, total } }
-  return response.data.data
+  const response = await api.get("/anilist/browse", {
+    params: {
+      page: normalizedPage,
+      per_page: normalizedSize,
+      keyword,
+      genre: genre && genre !== "全部" ? genre : undefined,
+      seasonYear: seasonYear ? Number(seasonYear) : undefined,
+      season: season || undefined,
+      status: status || undefined,
+      sort: "POPULARITY_DESC",
+      adultFilter,
+      excludeUnlicensed,
+    },
+    signal,
+  })
+
+  return normalizePageResult(response.data, normalizedPage)
 }
 
-/**
- * 获取所有动漫类型列表
- * GET /anilist/genres
- */
 async function fetchGenres() {
   const response = await api.get("/anilist/genres")
-  // response.data = { code: 200, message: "success", data: [...] }
-  return response.data.data
+  const data = unwrapResponseData(response.data)
+  return Array.isArray(data) ? data : []
 }
 
-/**
- * 获取单个动漫详情
- * GET /anilist/anime/{id}
- */
 async function fetchAnimeDetail(id) {
   const response = await api.get(`/anilist/anime/${id}`)
-  return response.data.data
+  return unwrapResponseData(response.data) ?? null
 }
 
 export { browseAnime, fetchGenres, fetchAnimeDetail }

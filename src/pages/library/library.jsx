@@ -1,9 +1,28 @@
 import { useState, useEffect, useRef } from "react"
 import { Link } from "react-router-dom"
 import { browseAnime, fetchGenres } from "../../api/anime.js"
-import { fetchCollection, toggleCollection } from "../../api/user.js"
+import { fetchFavoriteAniListIds, toggleCollection } from "../../api/user.js"
+import useCollectionStore from "../../store/useCollectionStore.js"
 
 const ITEMS_PER_PAGE = 20
+const CURRENT_YEAR = new Date().getFullYear()
+const YEARS = Array.from(
+  { length: CURRENT_YEAR - 1970 + 1 },
+  (_, index) => CURRENT_YEAR - index,
+)
+const SEASONS = [
+  { value: "WINTER", label: "冬季" },
+  { value: "SPRING", label: "春季" },
+  { value: "SUMMER", label: "夏季" },
+  { value: "FALL", label: "秋季" },
+]
+const STATUSES = [
+  { value: "RELEASING", label: "连载中" },
+  { value: "FINISHED", label: "已完结" },
+  { value: "NOT_YET_RELEASED", label: "未开播" },
+  { value: "HIATUS", label: "暂停播出" },
+  { value: "CANCELLED", label: "已取消" },
+]
 
 // 模块级 genres 缓存（genres 几乎不变，永远不需要重复请求）
 let genresCache = null
@@ -74,21 +93,28 @@ function Library() {
   const [searchQuery, setSearchQuery] = useState("")
   const [debouncedSearch, setDebouncedSearch] = useState("")
   const [selectedGenre, setSelectedGenre] = useState("全部")
+  const [selectedYear, setSelectedYear] = useState("")
+  const [selectedSeason, setSelectedSeason] = useState("")
+  const [selectedStatus, setSelectedStatus] = useState("")
   const [currentPage, setCurrentPage] = useState(1)
   const [animeItems, setAnimeItems] = useState([])
   const [total, setTotal] = useState(0)
   const [lastPage, setLastPage] = useState(1)
   const [loading, setLoading] = useState(true)
-  const [genres, setGenres] = useState(["全部"])
+  const [genres, setGenres] = useState(() => genresCache || ["全部"])
   const [favoriteIds, setFavoriteIds] = useState(new Set())
   const [togglingIds, setTogglingIds] = useState(new Set())
-  const [favLoaded, setFavLoaded] = useState(false)
   const [refreshKey, setRefreshKey] = useState(0)
   const debounceRef = useRef(null)
+  const setFavoritedIds = useCollectionStore((state) => state.setFavoritedIds)
+  const toggleStoreFavorite = useCollectionStore((state) => state.toggleFavorite)
 
   // 监听个性化设置保存事件
   useEffect(() => {
-    const handlePrefsSaved = () => setRefreshKey((k) => k + 1)
+    const handlePrefsSaved = () => {
+      setLoading(true)
+      setRefreshKey((k) => k + 1)
+    }
     window.addEventListener("preferencesSaved", handlePrefsSaved)
     return () =>
       window.removeEventListener("preferencesSaved", handlePrefsSaved)
@@ -96,10 +122,7 @@ function Library() {
 
   // Fetch genres on mount（模块级缓存，只请求一次）
   useEffect(() => {
-    if (genresCache) {
-      setGenres(genresCache)
-      return
-    }
+    if (genresCache) return
     fetchGenres()
       .then((data) => {
         const list = ["全部", ...data]
@@ -109,35 +132,35 @@ function Library() {
       .catch(() => {})
   }, [])
 
-  // 从 API 加载收藏列表中的 ID 集合（每次最多 100 条，若超过可分页获取）
+  // Load the user's favorite AniList IDs once and reuse them across library visits.
   useEffect(() => {
     let cancelled = false
-    fetchCollection(1, 100)
-      .then((data) => {
+    fetchFavoriteAniListIds()
+      .then((ids) => {
         if (cancelled) return
-        const items = Array.isArray(data?.items) ? data.items : []
-        setFavoriteIds(new Set(items.map((item) => item.id)))
-        setFavLoaded(true)
+        setFavoriteIds(new Set(ids))
+        setFavoritedIds(ids)
       })
       .catch(() => {
-        if (cancelled) return
-        setFavLoaded(true)
+        if (!cancelled) console.error("获取收藏 ID 失败")
       })
     return () => {
       cancelled = true
     }
-  }, [refreshKey])
+  }, [setFavoritedIds])
 
   // Fetch anime data when deps change（AbortController 取消冗余请求）
   useEffect(() => {
     const abortController = new AbortController()
-    setLoading(true)
     const params = {
       page: currentPage,
       perPage: ITEMS_PER_PAGE,
     }
     if (debouncedSearch) params.keyword = debouncedSearch
     if (selectedGenre !== "全部") params.genre = selectedGenre
+    if (selectedYear) params.seasonYear = selectedYear
+    if (selectedSeason) params.season = selectedSeason
+    if (selectedStatus) params.status = selectedStatus
 
     // 从个性设置读取过滤参数
     params.adultFilter = localStorage.getItem("adultFilter") || "hide"
@@ -165,7 +188,15 @@ function Library() {
       })
 
     return () => abortController.abort()
-  }, [debouncedSearch, selectedGenre, currentPage, refreshKey])
+  }, [
+    debouncedSearch,
+    selectedGenre,
+    selectedYear,
+    selectedSeason,
+    selectedStatus,
+    currentPage,
+    refreshKey,
+  ])
 
   // Cleanup debounce on unmount
   useEffect(() => {
@@ -189,6 +220,12 @@ function Library() {
     setLoading(true)
   }
 
+  const handleFilterChange = (setter) => (e) => {
+    setter(e.target.value)
+    setCurrentPage(1)
+    setLoading(true)
+  }
+
   const toggleFavorite = async (anime) => {
     const id = anime.id
     if (togglingIds.has(id)) return
@@ -204,12 +241,14 @@ function Library() {
       }
       return next
     })
+    toggleStoreFavorite(id)
 
     try {
       await toggleCollection(id)
     } catch (err) {
       // 失败时恢复
       console.error("切换收藏失败:", err)
+      toggleStoreFavorite(id)
       setFavoriteIds((prev) => {
         const next = new Set(prev)
         if (next.has(id)) {
@@ -228,10 +267,11 @@ function Library() {
     }
   }
 
-  const isFavorited = (id) => favoriteIds.has(id)
+  const isFavorited = (id) => favoriteIds.has(String(id))
 
   const goToPage = (page) => {
     if (page >= 1 && page <= lastPage) {
+      setLoading(true)
       setCurrentPage(page)
     }
   }
@@ -266,14 +306,15 @@ function Library() {
         <h1 className="text-xl font-bold text-[#0f172a] mb-4">番剧浏览</h1>
 
         {/* Search and Filter */}
-        <div className="flex flex-col sm:flex-row gap-3 mb-4">
-          <div className="flex-1 relative">
+        <div className="flex flex-wrap items-center gap-2.5 mb-4">
+          <div className="w-full sm:w-56 lg:w-64 relative">
             <input
               type="text"
-              placeholder="搜索动漫..."
+              placeholder="搜索番剧..."
               value={searchQuery}
               onChange={handleSearchChange}
-              className="w-full px-4 py-2 pl-10 bg-white border border-[#e2e8f0] rounded-lg text-sm text-[#0f172a] placeholder:text-[#94a3b8] focus:outline-none focus:border-sky-400 focus:ring-1 focus:ring-sky-400 transition-all duration-150"
+              aria-label="搜索番剧"
+              className="w-full px-3 py-2 pl-9 bg-white border border-[#e2e8f0] rounded-lg text-sm text-[#0f172a] placeholder:text-[#94a3b8] focus:outline-none focus:border-sky-400 focus:ring-1 focus:ring-sky-400 transition-all duration-150"
             />
             <svg
               className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-[#94a3b8]"
@@ -291,11 +332,51 @@ function Library() {
           <select
             value={selectedGenre}
             onChange={handleGenreChange}
-            className="px-4 py-2 bg-white border border-[#e2e8f0] rounded-lg text-sm text-[#0f172a] focus:outline-none focus:border-sky-400 cursor-pointer"
+            aria-label="按题材筛选"
+            className="min-w-32 px-3 py-2 bg-white border border-[#e2e8f0] rounded-lg text-sm text-[#0f172a] focus:outline-none focus:border-sky-400 cursor-pointer"
           >
             {genres.map((genre) => (
               <option key={genre} value={genre}>
                 {genre}
+              </option>
+            ))}
+          </select>
+          <select
+            value={selectedYear}
+            onChange={handleFilterChange(setSelectedYear)}
+            aria-label="按年份筛选"
+            className="min-w-32 px-3 py-2 bg-white border border-[#e2e8f0] rounded-lg text-sm text-[#0f172a] focus:outline-none focus:border-sky-400 cursor-pointer"
+          >
+            <option value="">全部年份</option>
+            {YEARS.map((year) => (
+              <option key={year} value={year}>
+                {year} 年
+              </option>
+            ))}
+          </select>
+          <select
+            value={selectedSeason}
+            onChange={handleFilterChange(setSelectedSeason)}
+            aria-label="按季度筛选"
+            className="min-w-32 px-3 py-2 bg-white border border-[#e2e8f0] rounded-lg text-sm text-[#0f172a] focus:outline-none focus:border-sky-400 cursor-pointer"
+          >
+            <option value="">全部季度</option>
+            {SEASONS.map((season) => (
+              <option key={season.value} value={season.value}>
+                {season.label}
+              </option>
+            ))}
+          </select>
+          <select
+            value={selectedStatus}
+            onChange={handleFilterChange(setSelectedStatus)}
+            aria-label="按更新状态筛选"
+            className="min-w-32 px-3 py-2 bg-white border border-[#e2e8f0] rounded-lg text-sm text-[#0f172a] focus:outline-none focus:border-sky-400 cursor-pointer"
+          >
+            <option value="">全部状态</option>
+            {STATUSES.map((status) => (
+              <option key={status.value} value={status.value}>
+                {status.label}
               </option>
             ))}
           </select>

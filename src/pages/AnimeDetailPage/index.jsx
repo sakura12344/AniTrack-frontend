@@ -5,8 +5,23 @@ import {
   toggleCollection,
   fetchLibraryRecord,
   saveLibraryRecord,
+  updateUserAnimeRating,
+  fetchAnimeNote,
+  saveAnimeNote,
+  uploadAnimeNoteImage,
+  removeAnimeNoteImage,
+  clearAnimeNoteImages,
+  updateLastWatchedAt,
 } from "../../api/user.js"
 import useCollectionStore from "../../store/useCollectionStore.js"
+
+function formatWatchTime(minutes) {
+  const hours = Math.floor(minutes / 60)
+  const remainingMinutes = minutes % 60
+  if (hours === 0) return `${remainingMinutes} 分钟`
+  if (remainingMinutes === 0) return `${hours} 小时`
+  return `${hours} 小时 ${remainingMinutes} 分钟`
+}
 
 function AnimeDetail() {
   const { id } = useParams()
@@ -18,22 +33,81 @@ function AnimeDetail() {
   const [bannerError, setBannerError] = useState(false)
   const [toggling, setToggling] = useState(false)
   const [currentEpisode, setCurrentEpisode] = useState(null)
+  const [userAnimeRecord, setUserAnimeRecord] = useState(null)
+  const [ratingSelection, setRatingSelection] = useState("")
+  const [ratingSaving, setRatingSaving] = useState(false)
+  const [ratingError, setRatingError] = useState("")
   const [progressLoading, setProgressLoading] = useState(true)
   const [progressUpdating, setProgressUpdating] = useState(false)
+  const [noteText, setNoteText] = useState("")
+  const [noteImages, setNoteImages] = useState([])
+  const [noteLoading, setNoteLoading] = useState(true)
+  const [noteSaving, setNoteSaving] = useState(false)
+  const [imageSubmitting, setImageSubmitting] = useState(false)
   const isFavorited = useCollectionStore((s) => s.isFavorited(id))
   const toggleStoreFavorite = useCollectionStore((s) => s.toggleFavorite)
+  const currentUserId = (() => {
+    try {
+      const raw = localStorage.getItem("currentUser")
+      if (!raw) return null
+      const user = JSON.parse(raw)
+      return user?.userId ?? user?.id ?? null
+    } catch {
+      return null
+    }
+  })()
 
   useEffect(() => {
     let cancelled = false
     setLoading(true)
+    setProgressLoading(true)
     setError(null)
     setCoverError(false)
     setBannerError(false)
 
     fetchAnimeDetail(id)
-      .then((data) => {
+      .then(async (data) => {
         if (cancelled) return
         setAnime(data)
+        try {
+          const record = await fetchLibraryRecord(id)
+          if (!cancelled) {
+            setCurrentEpisode(record?.currentEpisode ?? null)
+            setUserAnimeRecord(record)
+            setRatingSelection(record?.rating ? String(record.rating) : "")
+          }
+        } catch {
+          if (!cancelled) {
+            setCurrentEpisode(null)
+            setUserAnimeRecord(null)
+            setRatingSelection("")
+          }
+        } finally {
+          if (!cancelled) setProgressLoading(false)
+        }
+
+        if (currentUserId) {
+          try {
+            const noteData = await fetchAnimeNote(id)
+            if (!cancelled) {
+              setNoteText(noteData?.note ?? "")
+              setNoteImages(Array.isArray(noteData?.noteImages) ? noteData.noteImages : [])
+            }
+          } catch {
+            if (!cancelled) {
+              setNoteText("")
+              setNoteImages([])
+            }
+          } finally {
+            if (!cancelled) setNoteLoading(false)
+          }
+        } else {
+          if (!cancelled) {
+            setNoteText("")
+            setNoteImages([])
+            setNoteLoading(false)
+          }
+        }
       })
       .catch((err) => {
         if (cancelled) return
@@ -41,7 +115,10 @@ function AnimeDetail() {
         setError("无法加载动漫详情，请稍后重试")
       })
       .finally(() => {
-        if (!cancelled) setLoading(false)
+        if (!cancelled) {
+          setLoading(false)
+          setProgressLoading(false)
+        }
       })
 
     return () => {
@@ -49,25 +126,34 @@ function AnimeDetail() {
     }
   }, [id])
 
-  // 获取观看进度
-  useEffect(() => {
-    let cancelled = false
-    setProgressLoading(true)
-    fetchLibraryRecord(id)
-      .then((record) => {
-        if (cancelled) return
-        setCurrentEpisode(record?.currentEpisode ?? null)
-      })
-      .catch(() => {
-        if (!cancelled) setCurrentEpisode(null)
-      })
-      .finally(() => {
-        if (!cancelled) setProgressLoading(false)
-      })
-    return () => {
-      cancelled = true
+  const handleSaveRating = async () => {
+    if (
+      !userAnimeRecord ||
+      userAnimeRecord.watchStatus !== "COMPLETED" ||
+      !ratingSelection ||
+      ratingSaving
+    ) {
+      return
     }
-  }, [id])
+
+    setRatingSaving(true)
+    setRatingError("")
+    try {
+      const result = await updateUserAnimeRating(
+        userAnimeRecord.databaseAnimeId ?? userAnimeRecord.anime?.id,
+        ratingSelection,
+      )
+      setUserAnimeRecord((record) => ({
+        ...record,
+        rating: result?.rating ?? Number(ratingSelection),
+      }))
+    } catch (err) {
+      console.error("保存用户评分失败:", err)
+      setRatingError(err?.message || "评分保存失败，请稍后重试")
+    } finally {
+      setRatingSaving(false)
+    }
+  }
 
   const handleProgressAddOne = async () => {
     if (!anime || progressUpdating) return
@@ -78,7 +164,27 @@ function AnimeDetail() {
     const prev = currentEpisode
     setCurrentEpisode(next)
     try {
-      await saveLibraryRecord({ animeId: anime.id, currentEpisode: next })
+      const record = await saveLibraryRecord({ animeId: anime.id, currentEpisode: next })
+      if (record) {
+        setUserAnimeRecord((currentRecord) => ({
+          ...currentRecord,
+          ...record,
+          databaseAnimeId: record.anime?.id ?? currentRecord?.databaseAnimeId,
+        }))
+        if (record.rating != null) setRatingSelection(String(record.rating))
+      }
+      const databaseAnimeId = record?.anime?.id
+      if (record && !databaseAnimeId) {
+        console.error("观看进度已保存，但响应中缺少数据库番剧 ID，无法更新观看历史时间")
+        alert("观看进度已保存，但观看历史时间未更新，请稍后重试")
+      } else if (databaseAnimeId) {
+        try {
+          await updateLastWatchedAt(databaseAnimeId)
+        } catch (historyError) {
+          console.error("观看进度已保存，但更新观看历史时间失败:", historyError)
+          alert("观看进度已保存，但观看历史时间未更新，请稍后重试")
+        }
+      }
     } catch (err) {
       console.error("更新观看进度失败:", err)
       setCurrentEpisode(prev)
@@ -91,7 +197,6 @@ function AnimeDetail() {
   const toggleFavorite = async () => {
     if (!anime || toggling) return
     setToggling(true)
-    const prevState = isFavorited
     // 乐观更新全局状态
     toggleStoreFavorite(anime.id)
     try {
@@ -102,6 +207,79 @@ function AnimeDetail() {
       toggleStoreFavorite(anime.id)
     } finally {
       setToggling(false)
+    }
+  }
+
+  const handleSaveNote = async () => {
+    if (!anime || !currentUserId) {
+      alert("请先登录后再记录笔记")
+      return
+    }
+
+    setNoteSaving(true)
+    try {
+      await saveAnimeNote(anime.id, noteText)
+      alert("笔记已保存")
+    } catch (err) {
+      console.error("保存笔记失败:", err)
+      alert("保存笔记失败，请稍后重试")
+    } finally {
+      setNoteSaving(false)
+    }
+  }
+
+  const handleAddImage = async (event) => {
+    if (!anime || !currentUserId) {
+      alert("请先登录后再添加笔记图片")
+      return
+    }
+
+    const file = event?.target?.files?.[0]
+    if (!file) return
+
+    setImageSubmitting(true)
+    try {
+      const updated = await uploadAnimeNoteImage(anime.id, file)
+      const nextImages = Array.isArray(updated?.noteImages)
+        ? updated.noteImages.filter(Boolean)
+        : [...noteImages]
+      setNoteImages(nextImages)
+      event.target.value = ""
+    } catch (err) {
+      console.error("添加笔记图片失败:", err)
+      alert("添加笔记图片失败，请稍后重试")
+    } finally {
+      setImageSubmitting(false)
+    }
+  }
+
+  const handleRemoveImage = async (imageUrl) => {
+    if (!anime || !currentUserId || !imageUrl) return
+
+    try {
+      const updated = await removeAnimeNoteImage(anime.id, imageUrl)
+      const nextImages = Array.isArray(updated?.noteImages)
+        ? updated.noteImages.filter(Boolean)
+        : noteImages.filter((item) => item !== imageUrl)
+      setNoteImages(nextImages)
+    } catch (err) {
+      console.error("删除笔记图片失败:", err)
+      alert("删除笔记图片失败，请稍后重试")
+    }
+  }
+
+  const handleClearImages = async () => {
+    if (!anime || !currentUserId || noteImages.length === 0) return
+
+    try {
+      const updated = await clearAnimeNoteImages(anime.id)
+      const nextImages = Array.isArray(updated?.noteImages)
+        ? updated.noteImages.filter(Boolean)
+        : []
+      setNoteImages(nextImages)
+    } catch (err) {
+      console.error("清空笔记图片失败:", err)
+      alert("清空笔记图片失败，请稍后重试")
     }
   }
 
@@ -207,10 +385,10 @@ function AnimeDetail() {
   return (
     <div className="min-h-screen bg-[#f8fafc]">
       {/* ═══ 顶部横幅 Banner：背景大图固定区域 ═══ */}
-      <header className="relative bg-gradient-to-br from-sky-800 via-indigo-900 to-slate-900 overflow-hidden">
+      <header className="relative h-48 sm:h-56 bg-gradient-to-br from-sky-800 via-indigo-900 to-slate-900 overflow-hidden">
         {/* 背景大图 - 固定高度容器，不拉伸 */}
         {anime.bannerImage && !bannerError && (
-          <div className="w-full h-48 sm:h-56 overflow-hidden">
+          <div className="absolute inset-0 overflow-hidden">
             <img
               src={anime.bannerImage}
               alt=""
@@ -418,6 +596,15 @@ function AnimeDetail() {
                       %
                     </span>
                   </div>
+                  {Number(anime.duration) > 0 && (
+                    <p className="text-xs text-[#64748b] mb-3">
+                      单集约 {anime.duration} 分钟 · 已看时长约{" "}
+                      {formatWatchTime(
+                        Math.max(0, Number(currentEpisode) || 0) *
+                          Number(anime.duration),
+                      )}
+                    </p>
+                  )}
                   {/* 进度条 */}
                   {anime.episodes != null && (
                     <div className="w-full h-2 bg-sky-200 rounded-full overflow-hidden mb-3">
@@ -463,6 +650,51 @@ function AnimeDetail() {
               )}
             </div>
 
+            {currentUserId && userAnimeRecord?.watchStatus === "COMPLETED" && (
+              <div className="mt-5 rounded-xl border border-amber-200 bg-amber-50 p-4">
+                <label
+                  htmlFor="user-anime-rating"
+                  className="block text-sm font-semibold text-[#0f172a]"
+                >
+                  我的评分
+                </label>
+                <div className="mt-2 flex flex-wrap items-center gap-3">
+                  <select
+                    id="user-anime-rating"
+                    value={ratingSelection}
+                    onChange={(event) => setRatingSelection(event.target.value)}
+                    disabled={ratingSaving}
+                    className="rounded-lg border border-amber-200 bg-white px-3 py-2 text-sm text-[#0f172a] focus:border-amber-400 focus:outline-none focus:ring-2 focus:ring-amber-100 disabled:opacity-60"
+                  >
+                    <option value="">选择评分</option>
+                    {Array.from({ length: 10 }, (_, index) => index + 1).map((score) => (
+                      <option key={score} value={score}>
+                        {score} 分
+                      </option>
+                    ))}
+                  </select>
+                  <button
+                    type="button"
+                    onClick={handleSaveRating}
+                    disabled={!ratingSelection || ratingSaving}
+                    className="rounded-lg bg-amber-500 px-4 py-2 text-sm font-medium text-white transition-colors hover:bg-amber-600 disabled:cursor-not-allowed disabled:opacity-50"
+                  >
+                    {ratingSaving ? "保存中..." : userAnimeRecord.rating ? "更新评分" : "保存评分"}
+                  </button>
+                  {userAnimeRecord.rating != null && (
+                    <span className="text-sm text-amber-800">
+                      当前评分：{userAnimeRecord.rating} 分
+                    </span>
+                  )}
+                </div>
+                {ratingError && (
+                  <p role="alert" className="mt-2 text-sm text-red-600">
+                    {ratingError}
+                  </p>
+                )}
+              </div>
+            )}
+
             {/* 剧情简介 - 直接显示在信息区下方 */}
             {anime.description && (
               <div className="mt-6">
@@ -480,6 +712,88 @@ function AnimeDetail() {
 
         {/* ═══ 内容区块 ═══ */}
         <div className="mt-8 space-y-6 pb-12">
+          <ContentCard title="我的笔记" icon={<NotebookIcon />}>
+            {!currentUserId ? (
+              <p className="text-sm text-[#64748b]">
+                登录后可以记录你对这部作品的想法和截图。
+              </p>
+            ) : noteLoading ? (
+              <div className="space-y-3">
+                <div className="h-24 bg-slate-100 rounded-lg animate-pulse" />
+                <div className="h-10 bg-slate-100 rounded-lg animate-pulse" />
+              </div>
+            ) : (
+              <div className="space-y-4">
+                <textarea
+                  value={noteText}
+                  onChange={(event) => setNoteText(event.target.value)}
+                  rows={6}
+                  placeholder="写下你对这部动漫的评价、剧情猜想或观影感受..."
+                  className="w-full rounded-xl border border-[#dbeafe] bg-[#f8fbff] px-3 py-3 text-sm text-[#0f172a] placeholder:text-[#94a3b8] focus:border-sky-400 focus:outline-none focus:ring-2 focus:ring-sky-100 resize-none"
+                />
+
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    onClick={handleSaveNote}
+                    disabled={noteSaving}
+                    className="inline-flex items-center justify-center rounded-lg bg-sky-500 px-3 py-2 text-sm font-medium text-white hover:bg-sky-600 disabled:cursor-not-allowed disabled:opacity-60"
+                  >
+                    {noteSaving ? "保存中..." : "保存笔记"}
+                  </button>
+                  <button
+                    onClick={handleClearImages}
+                    disabled={noteImages.length === 0}
+                    className="inline-flex items-center justify-center rounded-lg border border-[#cbd5e1] bg-white px-3 py-2 text-sm font-medium text-[#475569] hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-50"
+                  >
+                    清空图片
+                  </button>
+                </div>
+
+                <div className="rounded-xl border border-dashed border-[#bfdbfe] bg-[#f8fbff] p-3">
+                  <label className="flex cursor-pointer items-center justify-center gap-2 rounded-lg border border-sky-200 bg-sky-50 px-3 py-2 text-sm font-medium text-sky-700 hover:bg-sky-100 disabled:cursor-not-allowed disabled:opacity-60">
+                    <input
+                      type="file"
+                      accept="image/*"
+                      onChange={handleAddImage}
+                      disabled={imageSubmitting}
+                      className="hidden"
+                    />
+                    {imageSubmitting ? "上传中..." : "上传图片"}
+                  </label>
+                </div>
+
+                {noteImages.length > 0 && (
+                  <div>
+                    <p className="mb-2 text-xs font-medium uppercase tracking-wide text-[#64748b]">
+                      笔记图片
+                    </p>
+                    <div className="grid gap-3 sm:grid-cols-2">
+                      {noteImages.map((imageUrl, idx) => (
+                        <div key={`${imageUrl}-${idx}`} className="group relative overflow-hidden rounded-xl border border-[#e2e8f0] bg-white">
+                          <img
+                            src={imageUrl}
+                            alt={`笔记图片 ${idx + 1}`}
+                            className="h-32 w-full object-cover"
+                            onError={(event) => {
+                              event.currentTarget.style.display = "none"
+                            }}
+                          />
+                          <button
+                            type="button"
+                            onClick={() => handleRemoveImage(imageUrl)}
+                            className="absolute right-2 top-2 rounded-full bg-slate-900/70 px-2 py-1 text-[10px] font-medium text-white opacity-0 transition-opacity group-hover:opacity-100"
+                          >
+                            删除
+                          </button>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                )}
+              </div>
+            )}
+          </ContentCard>
+
           {anime.studios?.length > 0 && (
             <ContentCard title="制作公司" icon={<StudioIcon />}>
               <div className="flex flex-wrap gap-2">
@@ -609,6 +923,26 @@ function ContentCard({ title, icon, children }) {
       </div>
       {children}
     </section>
+  )
+}
+
+function NotebookIcon() {
+  return (
+    <svg
+      className="w-4 h-4"
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="2"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+    >
+      <path d="M6 4.75A2.75 2.75 0 0 1 8.75 2h9.5A2.75 2.75 0 0 1 21 4.75v13.5A2.75 2.75 0 0 1 18.25 21h-9.5A2.75 2.75 0 0 1 6 18.25V4.75Z" />
+      <path d="M6 7.5h12" />
+      <path d="M6 12h12" />
+      <path d="M6 16.5h8" />
+      <path d="M3.5 5.5V18a2 2 0 0 0 2 2h1" />
+    </svg>
   )
 }
 

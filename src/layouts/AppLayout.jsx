@@ -10,6 +10,7 @@ const navItems = [
   { path: "history", label: "观看历史", icon: HistoryIcon },
   { path: "stats", label: "个人统计", icon: StatsIcon },
   { path: "recommend", label: "动漫推荐", icon: RecommendIcon },
+  { path: "ai-chat", label: "智能推番", icon: AiChatIcon },
   { path: "notifications", label: "更新提醒", icon: NotificationsIcon },
 ]
 
@@ -137,6 +138,27 @@ function NotificationsIcon() {
       <path d="M10.3 21a1.94 1.94 0 0 0 3.4 0" />
       <path d="M4 2C2.8 3.7 2 5.7 2 8" />
       <path d="M22 8c0-2.3-.8-4.3-2-6" />
+    </svg>
+  )
+}
+
+function AiChatIcon() {
+  return (
+    <svg
+      className="w-5 h-5 shrink-0"
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="2"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+    >
+      <path d="M12 8V4H8" />
+      <rect width="16" height="12" x="4" y="8" rx="2" />
+      <path d="M2 14h2" />
+      <path d="M20 14h2" />
+      <path d="M15 13v2" />
+      <path d="M9 13v2" />
     </svg>
   )
 }
@@ -335,6 +357,21 @@ function PersonalizeIcon() {
   )
 }
 
+function normalizeAdultFilter(value) {
+  switch (String(value ?? "").toUpperCase()) {
+    case "ONLY":
+    case "ONLY_ADULT":
+      return "only"
+    case "SHOW":
+    case "INCLUDE_ADULT":
+      return "show"
+    case "HIDE":
+    case "EXCLUDE_ADULT":
+    default:
+      return "hide"
+  }
+}
+
 function AppLayout() {
   const location = useLocation()
   const navigate = useNavigate()
@@ -345,7 +382,7 @@ function AppLayout() {
   const [settingsOpen, setSettingsOpen] = useState(false)
   const [settingsCat, setSettingsCat] = useState("appearance")
   const [adultFilter, setAdultFilter] = useState(
-    () => localStorage.getItem("adultFilter") || "hide",
+    () => normalizeAdultFilter(localStorage.getItem("adultFilter")),
   )
   const [excludeUnlicensed, setExcludeUnlicensed] = useState(
     () => localStorage.getItem("excludeUnlicensed") !== "false",
@@ -420,10 +457,9 @@ function AppLayout() {
     fetchPreferences(user.userId)
       .then((prefs) => {
         if (!prefs) return
-        if (prefs.adultFilter) {
-          setAdultFilter(prefs.adultFilter)
-          localStorage.setItem("adultFilter", prefs.adultFilter)
-        }
+        const normalizedAdultFilter = normalizeAdultFilter(prefs.adultFilter)
+        setAdultFilter(normalizedAdultFilter)
+        localStorage.setItem("adultFilter", normalizedAdultFilter)
         if (prefs.excludeUnlicensed !== undefined) {
           setExcludeUnlicensed(prefs.excludeUnlicensed)
           localStorage.setItem(
@@ -446,7 +482,11 @@ function AppLayout() {
 
     try {
       await savePreferences(user.userId, {
-        adultFilter,
+        adultFilter: {
+          hide: "EXCLUDE_ADULT",
+          show: "INCLUDE_ADULT",
+          only: "ONLY_ADULT",
+        }[adultFilter],
         excludeUnlicensed,
       })
       setSaveStatus("success")

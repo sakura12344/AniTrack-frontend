@@ -64,8 +64,8 @@ function Login() {
       setLoading(true)
 
       try {
-        await authLogin(username.trim(), password)
-        navigate("/app")
+        const auth = await authLogin(username.trim(), password)
+        navigate(auth.user.role === "ADMIN" ? "/admin" : "/app")
       } catch (err) {
         setServerError(err.message || "登录失败，请稍后重试")
       } finally {
