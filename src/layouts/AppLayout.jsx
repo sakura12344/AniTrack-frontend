@@ -1,7 +1,7 @@
 import { useState, useRef, useEffect, useCallback } from "react"
 import { Outlet, Link, useLocation, useNavigate } from "react-router-dom"
 import { getCurrentUser, logout as authLogout } from "../api/auth.js"
-import { fetchPreferences, savePreferences } from "../api/user.js"
+import { fetchPreferences, savePreferences, uploadAvatar } from "../api/user.js"
 
 const navItems = [
   { path: "library", label: "番剧浏览", icon: LibraryIcon },
@@ -381,6 +381,11 @@ function AppLayout() {
   const [profileOpen, setProfileOpen] = useState(false)
   const [settingsOpen, setSettingsOpen] = useState(false)
   const [settingsCat, setSettingsCat] = useState("appearance")
+  const [currentUser, setCurrentUser] = useState(() => getCurrentUser())
+  const [avatarFile, setAvatarFile] = useState(null)
+  const [avatarPreview, setAvatarPreview] = useState("")
+  const [avatarSaving, setAvatarSaving] = useState(false)
+  const [profileError, setProfileError] = useState("")
   const [adultFilter, setAdultFilter] = useState(
     () => normalizeAdultFilter(localStorage.getItem("adultFilter")),
   )
@@ -391,6 +396,7 @@ function AppLayout() {
   const [saveStatus, setSaveStatus] = useState(null) // 'success' | 'error' | null
   const accountTriggerRef = useRef(null)
   const popoverRef = useRef(null)
+  const avatarInputRef = useRef(null)
 
   const currentPath = location.pathname.replace("/app/", "")
   const pageTitle =
@@ -404,9 +410,77 @@ function AppLayout() {
 
   const openProfile = useCallback(() => {
     setPopoverOpen(false)
+    const user = getCurrentUser()
+    setCurrentUser(user)
+    setAvatarFile(null)
+    setAvatarPreview(user?.avatarUrl || "")
+    setProfileError("")
     setProfileOpen(true)
   }, [])
-  const closeProfile = useCallback(() => setProfileOpen(false), [])
+  const closeProfile = useCallback(() => {
+    setProfileOpen(false)
+    setAvatarFile(null)
+    setAvatarPreview(currentUser?.avatarUrl || "")
+    setProfileError("")
+  }, [currentUser])
+
+  const handleAvatarChange = useCallback((event) => {
+    const file = event.target.files?.[0]
+    event.target.value = ""
+    if (!file) return
+    if (!["image/jpeg", "image/png", "image/gif", "image/webp"].includes(file.type)) {
+      setAvatarFile(null)
+      setAvatarPreview(currentUser?.avatarUrl || "")
+      setProfileError("仅支持 PNG、JPEG、GIF 或 WebP 格式")
+      return
+    }
+    if (file.size > 5 * 1024 * 1024) {
+      setAvatarFile(null)
+      setAvatarPreview(currentUser?.avatarUrl || "")
+      setProfileError("头像文件不能超过 5MB")
+      return
+    }
+
+    setProfileError("")
+    setAvatarFile(file)
+    setAvatarPreview(URL.createObjectURL(file))
+  }, [currentUser])
+
+  const handleSaveAvatar = useCallback(async () => {
+    if (!avatarFile || avatarSaving) return
+    setAvatarSaving(true)
+    setProfileError("")
+    try {
+      const updatedUser = await uploadAvatar(avatarFile, currentUser?.userId ?? currentUser?.id)
+      if (!updatedUser?.avatarUrl) {
+        throw new Error("服务器未返回头像地址，请稍后重试")
+      }
+      const storedUser = {
+        ...currentUser,
+        userId: currentUser?.userId ?? updatedUser.id,
+        id: currentUser?.id ?? updatedUser.id,
+        username: updatedUser.username ?? currentUser?.username,
+        avatarUrl: updatedUser.avatarUrl,
+      }
+      localStorage.setItem("currentUser", JSON.stringify(storedUser))
+      setCurrentUser(storedUser)
+      setAvatarFile(null)
+      setAvatarPreview(updatedUser.avatarUrl)
+      setProfileOpen(false)
+    } catch (error) {
+      setProfileError(error.message || "头像上传失败，请稍后重试")
+    } finally {
+      setAvatarSaving(false)
+    }
+  }, [avatarFile, avatarSaving, currentUser])
+
+  useEffect(() => {
+    return () => {
+      if (avatarPreview.startsWith("blob:")) {
+        URL.revokeObjectURL(avatarPreview)
+      }
+    }
+  }, [avatarPreview])
 
   const openSettings = useCallback(() => {
     setPopoverOpen(false)
@@ -675,20 +749,28 @@ function AppLayout() {
             aria-haspopup="menu"
             aria-expanded={popoverOpen}
           >
-            <div className="w-7 h-7 rounded-full bg-sky-100 flex items-center justify-center shrink-0">
-              <UserIcon className="w-3.5 h-3.5 text-sky-500" />
-            </div>
+            {currentUser?.avatarUrl ? (
+              <img
+                src={currentUser.avatarUrl}
+                alt=""
+                className="w-7 h-7 rounded-full object-cover shrink-0"
+              />
+            ) : (
+              <div className="w-7 h-7 rounded-full bg-sky-100 flex items-center justify-center shrink-0">
+                <UserIcon className="w-3.5 h-3.5 text-sky-500" />
+              </div>
+            )}
             {expanded && (
               <div className="min-w-0">
                 <p className="text-sm font-semibold text-[#0f172a] truncate">
-                  用户
+                  {currentUser?.username || "用户"}
                 </p>
                 <p className="text-xs text-[#64748b] truncate">account menu</p>
               </div>
             )}
             {!expanded && (
               <span className="absolute left-full top-1/2 -translate-y-1/2 ml-2 px-2.5 py-1 bg-[#0f172a] text-white text-xs font-semibold rounded-md whitespace-nowrap opacity-0 invisible group-hover:opacity-100 group-hover:visible transition-opacity duration-150 z-50 pointer-events-none">
-                用户
+                {currentUser?.username || "用户"}
               </span>
             )}
           </button>
@@ -756,11 +838,43 @@ function AppLayout() {
               </button>
             </div>
             <div className="px-6 py-6">
-              <div className="flex justify-center mb-6">
-                <div className="w-20 h-20 rounded-full bg-sky-100 flex items-center justify-center">
-                  <UserIcon className="w-10 h-10 text-sky-400" />
+              <div className="flex items-center justify-center gap-4 mb-6">
+                <div className="w-20 h-20 rounded-full bg-sky-100 flex items-center justify-center overflow-hidden">
+                  {avatarPreview ? (
+                    <img
+                      src={avatarPreview}
+                      alt="头像预览"
+                      className="w-full h-full object-cover"
+                    />
+                  ) : (
+                    <UserIcon className="w-10 h-10 text-sky-400" />
+                  )}
+                </div>
+                <input
+                  ref={avatarInputRef}
+                  type="file"
+                  accept="image/png,image/jpeg,image/gif,image/webp"
+                  className="hidden"
+                  onChange={handleAvatarChange}
+                />
+                <div>
+                  <button
+                    type="button"
+                    onClick={() => avatarInputRef.current?.click()}
+                    className="px-3 py-1.5 rounded-lg border border-[#e2e8f0] text-sm font-medium text-[#334155] hover:bg-sky-50 transition-colors cursor-pointer"
+                  >
+                    选择头像
+                  </button>
+                  <p className="mt-2 text-xs text-[#64748b]">
+                    支持 PNG、JPEG、GIF、WebP，最大 5MB
+                  </p>
                 </div>
               </div>
+              {profileError && (
+                <p className="mb-4 text-sm text-red-600" role="alert">
+                  {profileError}
+                </p>
+              )}
               <div className="mb-4">
                 <label className="block text-xs font-medium text-[#64748b] mb-1.5">
                   显示名称
@@ -793,9 +907,11 @@ function AppLayout() {
                 </button>
                 <button
                   type="button"
-                  className="px-4 py-2 rounded-lg text-sm font-medium text-white bg-black transition-colors duration-150 cursor-pointer min-h-9"
+                  onClick={handleSaveAvatar}
+                  disabled={!avatarFile || avatarSaving}
+                  className="px-4 py-2 rounded-lg text-sm font-medium text-white bg-black transition-colors duration-150 cursor-pointer min-h-9 disabled:opacity-50 disabled:cursor-not-allowed"
                 >
-                  保存
+                  {avatarSaving ? "上传中..." : "保存"}
                 </button>
               </div>
             </div>

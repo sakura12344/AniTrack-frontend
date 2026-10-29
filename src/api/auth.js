@@ -60,6 +60,7 @@ async function login(username, password) {
     username: auth.username,
     email: auth.email,
     role: auth.user.role,
+    avatarUrl: auth.user.avatarUrl ?? null,
   }
   localStorage.setItem(STORAGE_KEY_USER, JSON.stringify(savedUser))
 

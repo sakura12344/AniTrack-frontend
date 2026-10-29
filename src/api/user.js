@@ -107,6 +107,22 @@ async function savePreferences(userId = getCurrentUserId(), data) {
   return unwrapResponseData(response.data)
 }
 
+async function uploadAvatar(file, userId = getCurrentUserId()) {
+  if (!userId) {
+    throw new Error("请先登录后再上传头像")
+  }
+  if (!file || !file.type.startsWith("image/")) {
+    throw new Error("请选择有效的图片文件")
+  }
+
+  const formData = new FormData()
+  formData.append("file", file)
+  const response = await api.post(`/user/${userId}/avatar/upload`, formData, {
+    headers: { "Content-Type": "multipart/form-data" },
+  })
+  return unwrapResponseData(response.data)
+}
+
 async function fetchCollection(page = 1, pageSize = 100) {
   const userId = getCurrentUserId()
   if (!userId) return { items: [], currentPage: 1, lastPage: 1, total: 0 }
@@ -412,9 +428,49 @@ async function fetchWatchingCards(page = 1, pageSize = 20) {
   return normalizePageResult(response.data, Number(page) || 1)
 }
 
+async function fetchMyRecommendations() {
+  const response = await api.get("/recommendations/me")
+  const data = unwrapResponseData(response.data)
+  const list = Array.isArray(data) ? data : []
+
+  return list
+    .map((item) => {
+      if (!item) return null
+
+      const realId = item.anilistId ?? item.id
+      if (realId === null || realId === undefined) return null
+
+      const rawGenres = item.genres ?? []
+      const genres = Array.isArray(rawGenres)
+        ? rawGenres
+            .map((genre) => (typeof genre === "string" ? genre : genre?.name))
+            .filter(Boolean)
+        : []
+
+      const score =
+        item.externalScore !== null && item.externalScore !== undefined
+          ? Number(item.externalScore)
+          : null
+
+      return {
+        id: realId,
+        databaseAnimeId: item.id ?? null,
+        title: item.title ?? item.originalTitle ?? "",
+        cover: item.coverUrl ?? "",
+        score,
+        episodes: item.episodeCount ?? null,
+        status: item.status ?? "",
+        year: item.releaseYear ?? null,
+        genres,
+      }
+    })
+    .filter(Boolean)
+}
+
 export {
   fetchPreferences,
   savePreferences,
+  uploadAvatar,
   fetchCollection,
   fetchFavoriteAniListIds,
   toggleCollection,
@@ -435,4 +491,5 @@ export {
   updateLastWatchedAt,
   fetchFavorites,
   fetchWatchingCards,
+  fetchMyRecommendations,
 }

@@ -1,8 +1,9 @@
-import { useState, useMemo } from "react"
+import { useState, useMemo, useEffect } from "react"
 import { Link } from "react-router-dom"
+import { fetchMyRecommendations } from "../../api/user.js"
 
 /* ------------------------------------------------------------------ */
-/*  Mock Data                                                          */
+/*  Categories                                                         */
 /* ------------------------------------------------------------------ */
 const CATEGORIES = [
   { id: "all", label: "全部" },
@@ -10,165 +11,6 @@ const CATEGORIES = [
   { id: "season", label: "本季新番" },
   { id: "top", label: "高分神作" },
   { id: "similar", label: "猜你喜欢" },
-]
-
-const MOCK_RECOMMENDATIONS = [
-  {
-    id: 16498,
-    title: "进击的巨人",
-    cover:
-      "https://s4.anilist.co/file/anilistcdn/media/anime/cover/medium/b16498-m5ZMNtMuocx6.jpg",
-    score: 9.1,
-    genres: ["动作", "黑暗奇幻", "剧情"],
-    episodes: 87,
-    status: "FINISHED",
-    year: 2013,
-    category: ["trending", "top"],
-    reason: "基于您对《咒术回战》的喜好推荐",
-  },
-  {
-    id: 1535,
-    title: "死亡笔记",
-    cover:
-      "https://s4.anilist.co/file/anilistcdn/media/anime/cover/medium/b1535-4.jpg",
-    score: 8.7,
-    genres: ["悬疑", "心理", "超自然"],
-    episodes: 37,
-    status: "FINISHED",
-    year: 2006,
-    category: ["top"],
-    reason: "高分悬疑神作",
-  },
-  {
-    id: 20958,
-    title: "86－不存在的战区－",
-    cover:
-      "https://s4.anilist.co/file/anilistcdn/media/anime/cover/medium/b116589-1.jpg",
-    score: 8.4,
-    genres: ["科幻", "机甲", "战争"],
-    episodes: 23,
-    status: "FINISHED",
-    year: 2021,
-    category: ["similar", "top"],
-    reason: "基于您对《86》的观看记录推荐",
-  },
-  {
-    id: 131565,
-    title: "孤独摇滚！",
-    cover:
-      "https://s4.anilist.co/file/anilistcdn/media/anime/cover/medium/b132405-1.jpg",
-    score: 8.6,
-    genres: ["音乐", "日常", "喜剧"],
-    episodes: 12,
-    status: "FINISHED",
-    year: 2022,
-    category: ["trending", "similar"],
-    reason: "本季热门音乐番",
-  },
-  {
-    id: 162804,
-    title: "我独自升级",
-    cover:
-      "https://s4.anilist.co/file/anilistcdn/media/anime/cover/medium/b166710-1.jpg",
-    score: 8.2,
-    genres: ["动作", "奇幻", "冒险"],
-    episodes: 12,
-    status: "FINISHED",
-    year: 2024,
-    category: ["trending", "season"],
-    reason: "2024 年度热门动作番",
-  },
-  {
-    id: 151807,
-    title: "葬送的芙莉莲",
-    cover:
-      "https://s4.anilist.co/file/anilistcdn/media/anime/cover/medium/b154587-4.jpg",
-    score: 9.2,
-    genres: ["奇幻", "冒险", "剧情"],
-    episodes: 28,
-    status: "FINISHED",
-    year: 2023,
-    category: ["top", "similar"],
-    reason: "基于您对《紫罗兰永恒花园》的喜好推荐",
-  },
-  {
-    id: 146668,
-    title: "咒术回战 第二季",
-    cover:
-      "https://s4.anilist.co/file/anilistcdn/media/anime/cover/medium/b160900-1.jpg",
-    score: 8.5,
-    genres: ["动作", "超自然", "黑暗奇幻"],
-    episodes: 23,
-    status: "FINISHED",
-    year: 2023,
-    category: ["trending"],
-    reason: "热门续作",
-  },
-  {
-    id: 156114,
-    title: "迷宫饭",
-    cover:
-      "https://s4.anilist.co/file/anilistcdn/media/anime/cover/medium/b153518-2.jpg",
-    score: 8.7,
-    genres: ["奇幻", "喜剧", "冒险"],
-    episodes: 24,
-    status: "FINISHED",
-    year: 2024,
-    category: ["season", "similar"],
-    reason: "基于您对《来自深渊》的喜好推荐",
-  },
-  {
-    id: 101280,
-    title: "紫罗兰永恒花园",
-    cover:
-      "https://s4.anilist.co/file/anilistcdn/media/anime/cover/medium/b21718-1.jpg",
-    score: 8.7,
-    genres: ["剧情", "奇幻", "治愈"],
-    episodes: 13,
-    status: "FINISHED",
-    year: 2018,
-    category: ["top"],
-    reason: "京都动画经典之作",
-  },
-  {
-    id: 21355,
-    title: "Re:从零开始的异世界生活",
-    cover:
-      "https://s4.anilist.co/file/anilistcdn/media/anime/cover/medium/b21355-1.jpg",
-    score: 8.3,
-    genres: ["奇幻", "剧情", "心理"],
-    episodes: 50,
-    status: "RELEASING",
-    year: 2016,
-    category: ["trending", "similar"],
-    reason: "基于您对《无职转生》的喜好推荐",
-  },
-  {
-    id: 108725,
-    title: "来自深渊",
-    cover:
-      "https://s4.anilist.co/file/anilistcdn/media/anime/cover/medium/b97986-1.jpg",
-    score: 8.6,
-    genres: ["冒险", "黑暗奇幻", "科幻"],
-    episodes: 13,
-    status: "FINISHED",
-    year: 2017,
-    category: ["top", "similar"],
-    reason: "高分冒险神作",
-  },
-  {
-    id: 166873,
-    title: "胆大党",
-    cover:
-      "https://s4.anilist.co/file/anilistcdn/media/anime/cover/medium/b171025-1.jpg",
-    score: 8.4,
-    genres: ["科幻", "超自然", "喜剧"],
-    episodes: 12,
-    status: "FINISHED",
-    year: 2024,
-    category: ["season", "trending"],
-    reason: "2024 秋季热门新番",
-  },
 ]
 
 /* ------------------------------------------------------------------ */
@@ -387,17 +229,58 @@ function FeaturedCard({ anime }) {
 /* ------------------------------------------------------------------ */
 function Recommend() {
   const [activeCategory, setActiveCategory] = useState("all")
+  const [recommendations, setRecommendations] = useState([])
+  const [loading, setLoading] = useState(true)
+  const [error, setError] = useState("")
+
+  useEffect(() => {
+    let cancelled = false
+    fetchMyRecommendations()
+      .then((list) => {
+        if (cancelled) return
+        setRecommendations(Array.isArray(list) ? list : [])
+      })
+      .catch(() => {
+        if (!cancelled) setError("推荐加载失败，请稍后重试")
+      })
+      .finally(() => {
+        if (!cancelled) setLoading(false)
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [])
+
+  const withMeta = useMemo(() => {
+    return recommendations.map((anime) => {
+      const categories = ["trending", "similar"]
+      const score = typeof anime.score === "number" ? anime.score : null
+      if (score !== null && score >= 9) categories.push("top")
+      if (
+        anime.status === "RELEASING" ||
+        anime.status === "NOT_YET_RELEASED"
+      ) {
+        categories.push("season")
+      }
+      return {
+        ...anime,
+        score,
+        reason: "根据您的观看与偏好智能推荐",
+        category: categories,
+      }
+    })
+  }, [recommendations])
 
   const filtered = useMemo(() => {
-    if (activeCategory === "all") return MOCK_RECOMMENDATIONS
-    return MOCK_RECOMMENDATIONS.filter((a) =>
-      a.category.includes(activeCategory),
-    )
-  }, [activeCategory])
+    if (activeCategory === "all") return withMeta
+    return withMeta.filter((a) => a.category.includes(activeCategory))
+  }, [activeCategory, withMeta])
 
   const featured = useMemo(() => {
-    return MOCK_RECOMMENDATIONS.filter((a) => a.score >= 9.0).slice(0, 2)
-  }, [])
+    return [...withMeta]
+      .sort((a, b) => (b.score ?? 0) - (a.score ?? 0))
+      .slice(0, 2)
+  }, [withMeta])
 
   return (
     <div className="max-w-6xl mx-auto">
@@ -415,63 +298,99 @@ function Recommend() {
         </p>
       </div>
 
-      {/* Featured Section */}
-      <div className="mb-8">
-        <h2 className="text-base font-semibold text-[#0f172a] mb-4 flex items-center gap-2">
-          <StarIcon className="w-4 h-4 text-amber-400" />
-          编辑推荐
-        </h2>
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-          {featured.map((a) => (
-            <FeaturedCard key={a.id} anime={a} />
-          ))}
+      {loading ? (
+        <div className="flex flex-col items-center justify-center py-24 text-center">
+          <div className="w-10 h-10 rounded-full border-4 border-sky-200 border-t-sky-500 animate-spin mb-4" />
+          <p className="text-[#64748b] text-sm">正在为您加载推荐...</p>
         </div>
-      </div>
-
-      {/* Filter Tabs */}
-      <div className="flex items-center gap-2 mb-6 overflow-x-auto pb-1 scrollbar-hide">
-        <FilterIcon className="w-4 h-4 text-[#94a3b8] shrink-0 mr-1" />
-        {CATEGORIES.map((cat) => (
+      ) : error ? (
+        <div className="flex flex-col items-center justify-center py-24 text-center">
+          <div className="w-16 h-16 rounded-full bg-rose-50 flex items-center justify-center mb-4">
+            <FilmIcon className="w-8 h-8 text-rose-300" />
+          </div>
+          <p className="text-[#475569] font-medium mb-1">加载失败</p>
+          <p className="text-sm text-[#94a3b8] mb-4">{error}</p>
           <button
-            key={cat.id}
-            onClick={() => setActiveCategory(cat.id)}
-            className={`px-4 py-2 rounded-lg text-sm font-medium whitespace-nowrap transition-all duration-200 cursor-pointer ${
-              activeCategory === cat.id
-                ? "bg-sky-500 text-white shadow-sm"
-                : "bg-white text-[#475569] border border-[#e2e8f0] hover:border-sky-200 hover:text-sky-600"
-            }`}
+            onClick={() => {
+              setLoading(true)
+              setError("")
+              fetchMyRecommendations()
+                .then((list) =>
+                  setRecommendations(Array.isArray(list) ? list : []),
+                )
+                .catch(() => setError("推荐加载失败，请稍后重试"))
+                .finally(() => setLoading(false))
+            }}
+            className="px-4 py-2 rounded-lg text-sm font-medium bg-sky-500 text-white hover:bg-sky-600 transition-colors cursor-pointer"
           >
-            {cat.label}
+            重新加载
           </button>
-        ))}
-      </div>
-
-      {/* Results Count */}
-      <div className="flex items-center justify-between mb-4">
-        <p className="text-sm text-[#64748b]">
-          共{" "}
-          <span className="font-semibold text-[#0f172a]">
-            {filtered.length}
-          </span>{" "}
-          部推荐
-        </p>
-      </div>
-
-      {/* Grid */}
-      {filtered.length > 0 ? (
-        <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 gap-4 mb-8">
-          {filtered.map((anime) => (
-            <AnimeCard key={anime.id} anime={anime} />
-          ))}
         </div>
       ) : (
-        <div className="flex flex-col items-center justify-center py-20 text-center">
-          <div className="w-16 h-16 rounded-full bg-sky-50 flex items-center justify-center mb-4">
-            <FilmIcon className="w-8 h-8 text-sky-300" />
+        <>
+          {/* Featured Section */}
+          {featured.length > 0 && (
+            <div className="mb-8">
+              <h2 className="text-base font-semibold text-[#0f172a] mb-4 flex items-center gap-2">
+                <StarIcon className="w-4 h-4 text-amber-400" />
+                高分推荐
+              </h2>
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                {featured.map((a) => (
+                  <FeaturedCard key={a.id} anime={a} />
+                ))}
+              </div>
+            </div>
+          )}
+
+          {/* Filter Tabs */}
+          <div className="flex items-center gap-2 mb-6 overflow-x-auto pb-1 scrollbar-hide">
+            <FilterIcon className="w-4 h-4 text-[#94a3b8] shrink-0 mr-1" />
+            {CATEGORIES.map((cat) => (
+              <button
+                key={cat.id}
+                onClick={() => setActiveCategory(cat.id)}
+                className={`px-4 py-2 rounded-lg text-sm font-medium whitespace-nowrap transition-all duration-200 cursor-pointer ${
+                  activeCategory === cat.id
+                    ? "bg-sky-500 text-white shadow-sm"
+                    : "bg-white text-[#475569] border border-[#e2e8f0] hover:border-sky-200 hover:text-sky-600"
+                }`}
+              >
+                {cat.label}
+              </button>
+            ))}
           </div>
-          <p className="text-[#475569] font-medium mb-1">暂无推荐</p>
-          <p className="text-sm text-[#94a3b8]">该分类下暂时没有推荐内容</p>
-        </div>
+
+          {/* Results Count */}
+          <div className="flex items-center justify-between mb-4">
+            <p className="text-sm text-[#64748b]">
+              共{" "}
+              <span className="font-semibold text-[#0f172a]">
+                {filtered.length}
+              </span>{" "}
+              部推荐
+            </p>
+          </div>
+
+          {/* Grid */}
+          {filtered.length > 0 ? (
+            <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 gap-4 mb-8">
+              {filtered.map((anime) => (
+                <AnimeCard key={anime.id} anime={anime} />
+              ))}
+            </div>
+          ) : (
+            <div className="flex flex-col items-center justify-center py-20 text-center">
+              <div className="w-16 h-16 rounded-full bg-sky-50 flex items-center justify-center mb-4">
+                <FilmIcon className="w-8 h-8 text-sky-300" />
+              </div>
+              <p className="text-[#475569] font-medium mb-1">暂无推荐</p>
+              <p className="text-sm text-[#94a3b8]">
+                该分类下暂时没有推荐内容
+              </p>
+            </div>
+          )}
+        </>
       )}
     </div>
   )
