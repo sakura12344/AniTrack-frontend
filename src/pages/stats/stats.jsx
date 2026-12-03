@@ -1,6 +1,7 @@
-import { useEffect, useMemo, useState } from "react"
+import { useEffect, useMemo, useRef, useState } from "react"
 import { Link } from "react-router-dom"
 import { fetchAllLibraryRecords } from "../../api/user.js"
+import AnimeDetailLink from "../../components/AnimeDetailLink.jsx"
 
 const STATUS_LABELS = {
   COMPLETED: { label: "已完成", color: "#0ea5e9" },
@@ -35,6 +36,213 @@ function formatWatchTime(minutes) {
   if (hours === 0) return `${remainingMinutes} 分钟`
   if (remainingMinutes === 0) return `${hours} 小时`
   return `${hours} 小时 ${remainingMinutes} 分钟`
+}
+
+function csvCell(value) {
+  const text = String(value ?? "")
+  const safeText = /^[\t\r\n ]*[=+\-@]/.test(text) ? `'${text}` : text
+  return `"${safeText.replace(/"/g, '""')}"`
+}
+
+function buildStatsRows(stats, totalRecords) {
+  return [
+    ["统计类别", "项目", "数值"],
+    ["总览", "收藏番剧总数", totalRecords],
+    ["总览", "已看番剧", stats.totalWatched],
+    ["总览", "累计集数", stats.totalEpisodes],
+    ["总览", "估算观看时长", stats.totalWatchTime],
+    ["总览", "平均评分", stats.avgScore],
+    ["总览", "本月完成", stats.thisMonth],
+    ["总览", "今年完成", stats.thisYear],
+    ...stats.statusDistribution.map(({ label, count }) => ["观看状态分布", label, count]),
+    ...stats.typeDistribution.map(({ label, count }) => ["番剧类型分布", label, count]),
+    ...stats.scoreDistribution.map(({ score, count }) => ["评分分布", score, count]),
+    ...stats.monthlyActivity.map(({ month, count }) => ["近 12 个月完成番剧", month, count]),
+    ...stats.topGenres.map(({ name, count }) => ["偏好类型 TOP 8", name, count]),
+    ...stats.recentlyCompleted.map((anime) => [
+      "最近完成",
+      anime.title,
+      `${anime.score}；${anime.episodes ?? "未知"} 集；${anime.completedAt}`,
+    ]),
+  ]
+}
+
+function escapeHtml(value) {
+  return String(value ?? "").replace(/[&<>"']/g, (character) => ({
+    "&": "&amp;",
+    "<": "&lt;",
+    ">": "&gt;",
+    '"': "&quot;",
+    "'": "&#39;",
+  })[character])
+}
+
+function buildStatsEditorHtml(stats, totalRecords) {
+  const [header, ...body] = buildStatsRows(stats, totalRecords)
+  const headerCells = header.map((cell) => `<th>${escapeHtml(cell)}</th>`).join("")
+  const bodyRows = body
+    .map((row) => `<tr>${row.map((cell) => `<td>${escapeHtml(cell)}</td>`).join("")}</tr>`)
+    .join("")
+  return `<table border="1"><thead><tr>${headerCells}</tr></thead><tbody>${bodyRows}</tbody></table>`
+}
+
+function downloadStatsCsv(rows) {
+  const csv = `\uFEFF${rows.map((row) => row.map(csvCell).join(",")).join("\r\n")}`
+  const blob = new Blob([csv], {
+    type: "text/csv;charset=utf-8",
+  })
+  const url = URL.createObjectURL(blob)
+  const link = document.createElement("a")
+  link.href = url
+  link.download = `anitrack-personal-stats-${new Date().toISOString().slice(0, 10)}.csv`
+  document.body.appendChild(link)
+  link.click()
+  link.remove()
+  window.setTimeout(() => URL.revokeObjectURL(url), 0)
+}
+
+let ueditorLoadPromise
+
+function ensureUeditorLoaded() {
+  if (window.UE) return Promise.resolve()
+  if (!ueditorLoadPromise) {
+    const baseUrl = import.meta.env.BASE_URL.endsWith("/")
+      ? import.meta.env.BASE_URL
+      : `${import.meta.env.BASE_URL}/`
+    const editorUrl = `${baseUrl}ueditor/`
+    window.UEDITOR_HOME_URL = editorUrl
+    const loadScript = (src) => new Promise((resolve, reject) => {
+      const script = document.createElement("script")
+      script.src = src
+      script.onload = resolve
+      script.onerror = () => reject(new Error("UEditor 脚本加载失败"))
+      document.head.appendChild(script)
+    })
+    ueditorLoadPromise = loadScript(`${editorUrl}ueditor.config.js`)
+      .then(() => loadScript(`${editorUrl}ueditor.all.min.js`))
+      .catch((loadError) => {
+        ueditorLoadPromise = undefined
+        throw loadError
+      })
+  }
+  return ueditorLoadPromise
+}
+
+function StatsExportModal({ stats, totalRecords, onClose }) {
+  const editorRef = useRef(null)
+  const [editorReady, setEditorReady] = useState(false)
+  const [error, setError] = useState("")
+
+  useEffect(() => {
+    let cancelled = false
+    let editor
+    ensureUeditorLoaded()
+      .then(() => {
+        if (cancelled) return
+        editor = window.UE.getEditor("stats-export-editor", {
+          serverUrl: `${window.UEDITOR_HOME_URL}config.json`,
+          initialFrameWidth: Math.max(320, Math.min(window.innerWidth - 48, 1024)),
+          initialFrameHeight: 420,
+          autoHeightEnabled: false,
+          enableAutoSave: false,
+        })
+        editorRef.current = editor
+        editor.ready(() => {
+          if (cancelled) return
+          try {
+            editor.setContent(buildStatsEditorHtml(stats, totalRecords))
+            setEditorReady(true)
+          } catch (initError) {
+            setError(initError.message || "统计内容初始化失败")
+          }
+        })
+      })
+      .catch((loadError) => {
+        if (!cancelled) setError(loadError.message || "UEditor 加载失败")
+      })
+
+    return () => {
+      cancelled = true
+      if (editor) editor.destroy()
+      editorRef.current = null
+    }
+  }, [stats, totalRecords])
+
+  function handleExport() {
+    try {
+      const content = editorRef.current?.getContent() ?? ""
+      const documentContent = new DOMParser().parseFromString(content, "text/html")
+      const table = documentContent.querySelector("table")
+      if (!table || table.rows.length === 0) {
+        setError("编辑内容中没有统计表格，无法导出 CSV")
+        return
+      }
+      downloadStatsCsv(
+        Array.from(table.rows, (row) =>
+          Array.from(row.cells, (cell) => cell.textContent.trim()),
+        ),
+      )
+    } catch (exportError) {
+      setError(exportError.message || "导出统计 CSV 失败")
+    }
+  }
+
+  return (
+    <div className="fixed inset-0 z-[80] flex items-center justify-center bg-slate-950/50 p-4">
+      <section
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="stats-export-title"
+        className="w-full max-w-5xl rounded-2xl bg-white p-5 shadow-2xl sm:p-6"
+      >
+        <div className="mb-4 flex items-start justify-between gap-4">
+          <div>
+            <h2 id="stats-export-title" className="text-lg font-semibold text-[#0f172a]">
+              编辑统计并导出
+            </h2>
+            <p className="mt-1 text-sm text-[#64748b]">
+              可使用编辑器调整表格内容，导出文件为 CSV。
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={onClose}
+            className="rounded-lg px-3 py-1.5 text-sm text-[#64748b] hover:bg-slate-100"
+          >
+            关闭
+          </button>
+        </div>
+        {error && (
+          <p role="alert" className="mb-3 rounded-lg bg-red-50 px-3 py-2 text-sm text-red-700">
+            {error}
+          </p>
+        )}
+        {!editorReady && !error && (
+          <p className="mb-3 text-sm text-[#64748b]">正在加载 UEditor…</p>
+        )}
+        <div className="min-h-[420px] overflow-x-auto rounded-lg border border-[#e2e8f0]">
+          <div id="stats-export-editor" />
+        </div>
+        <div className="mt-5 flex justify-end gap-3">
+          <button
+            type="button"
+            onClick={onClose}
+            className="rounded-lg border border-[#cbd5e1] px-4 py-2 text-sm font-medium text-[#475569] hover:bg-slate-50"
+          >
+            取消
+          </button>
+          <button
+            type="button"
+            onClick={handleExport}
+            disabled={!editorReady}
+            className="rounded-lg bg-sky-500 px-4 py-2 text-sm font-medium text-white hover:bg-sky-600 disabled:cursor-not-allowed disabled:opacity-50"
+          >
+            导出 CSV
+          </button>
+        </div>
+      </section>
+    </div>
+  )
 }
 
 function buildStats(records) {
@@ -117,7 +325,7 @@ function buildStats(records) {
         title: record.title ?? record.originalTitle ?? "未命名番剧",
         cover: record.coverImage ?? "",
         score: record.rating ?? "未评分",
-        episodes: record.episodes ?? 0,
+        episodes: record.episodes,
         completedAt: record.completedAt,
       })),
   }
@@ -351,8 +559,8 @@ function HorizontalBar({ label, count, max, color = "#0ea5e9" }) {
 
 function AnimeCard({ anime }) {
   return (
-    <Link
-      to={`/app/anime/${anime.id}`}
+    <AnimeDetailLink
+      animeId={anime.id}
       className="group flex items-center gap-3 p-2.5 rounded-lg hover:bg-sky-50 transition-colors duration-150 cursor-pointer"
     >
       <div className="w-12 h-16 rounded-md bg-sky-100 overflow-hidden shrink-0">
@@ -378,8 +586,12 @@ function AnimeCard({ anime }) {
           {anime.title}
         </p>
         <div className="flex items-center gap-2 mt-0.5">
-          <span className="text-xs text-[#64748b]">{anime.episodes} 集</span>
-          <span className="text-xs text-[#94a3b8]">·</span>
+          {anime.episodes != null && (
+            <>
+              <span className="text-xs text-[#64748b]">{anime.episodes} 集</span>
+              <span className="text-xs text-[#94a3b8]">·</span>
+            </>
+          )}
           <span className="text-xs text-sky-600 font-medium">
             {anime.score}
           </span>
@@ -388,7 +600,7 @@ function AnimeCard({ anime }) {
       <span className="text-xs text-[#94a3b8] shrink-0">
         {anime.completedAt.slice(5)}
       </span>
-    </Link>
+    </AnimeDetailLink>
   )
 }
 
@@ -400,6 +612,7 @@ function Stats() {
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState("")
   const [retryKey, setRetryKey] = useState(0)
+  const [editorOpen, setEditorOpen] = useState(false)
 
   useEffect(() => {
     let cancelled = false
@@ -430,14 +643,25 @@ function Stats() {
   return (
     <div className="max-w-6xl mx-auto">
       {/* Header */}
-      <div className="mb-8">
-        <div className="flex items-center gap-3 mb-2">
-          <div className="w-1 h-7 bg-sky-500 rounded-full" />
-          <h1 className="text-2xl font-bold text-[#0f172a] font-display">
-            个人统计
-          </h1>
+      <div className="mb-8 flex items-start justify-between gap-4 max-sm:flex-col">
+        <div>
+          <div className="flex items-center gap-3 mb-2">
+            <div className="w-1 h-7 bg-sky-500 rounded-full" />
+            <h1 className="text-2xl font-bold text-[#0f172a] font-display">
+              个人统计
+            </h1>
+          </div>
+          <p className="text-[#64748b] text-sm">追踪您的观看历程与偏好分析</p>
         </div>
-        <p className="text-[#64748b] text-sm">追踪您的观看历程与偏好分析</p>
+        {!loading && !error && (
+          <button
+            type="button"
+            onClick={() => setEditorOpen(true)}
+            className="shrink-0 rounded-lg bg-sky-500 px-4 py-2 text-sm font-medium text-white transition-colors hover:bg-sky-600"
+          >
+            编辑并导出 CSV
+          </button>
+        )}
       </div>
 
       {loading && (
@@ -602,6 +826,13 @@ function Stats() {
         </div>
       </div>
         </>
+      )}
+      {editorOpen && (
+        <StatsExportModal
+          stats={stats}
+          totalRecords={statusTotal}
+          onClose={() => setEditorOpen(false)}
+        />
       )}
     </div>
   )

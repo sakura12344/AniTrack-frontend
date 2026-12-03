@@ -2,6 +2,7 @@ import { useState, useEffect, useCallback } from "react"
 import { Link } from "react-router-dom"
 import { fetchFavorites, toggleCollection } from "../../api/user.js"
 import useCollectionStore from "../../store/useCollectionStore.js"
+import AnimeDetailLink from "../../components/AnimeDetailLink.jsx"
 
 const PAGE_SIZE = 20
 
@@ -226,7 +227,7 @@ function FavCard({ anime, onRemove, disabled }) {
 
   return (
     <div className="block bg-white rounded-lg border border-[#e2e8f0] p-3 hover:shadow-md transition-shadow duration-150">
-      <Link to={`/app/anime/${anime.id}`}>
+      <AnimeDetailLink animeId={anime.id}>
         <div className="relative w-full aspect-[3/4] rounded-lg bg-sky-50 overflow-hidden mb-3">
           {anime.coverImage && !imgError && (
             <img
@@ -242,12 +243,12 @@ function FavCard({ anime, onRemove, disabled }) {
             </div>
           )}
         </div>
-      </Link>
-      <Link to={`/app/anime/${anime.id}`}>
+      </AnimeDetailLink>
+      <AnimeDetailLink animeId={anime.id}>
         <h3 className="font-semibold text-[#0f172a] text-sm mb-0.5 truncate">
           {anime.title}
         </h3>
-      </Link>
+      </AnimeDetailLink>
       <p className="text-xs text-[#64748b] mb-1.5 truncate">
         {anime.genres?.join(" / ") || "未分类"}
       </p>

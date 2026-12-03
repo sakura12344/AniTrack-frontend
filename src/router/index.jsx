@@ -1,4 +1,4 @@
-import { Routes, Route } from "react-router-dom"
+import { Routes, Route, useLocation } from "react-router-dom"
 
 import Landing from "../pages/landing/landing.jsx"
 import Login from "../pages/login/login.jsx"
@@ -20,8 +20,16 @@ import AnimeDetail from "../pages/AnimeDetailPage/index.jsx"
 import AdminPage from "../pages/admin/admin.jsx"
 
 function AppRouter() {
+  const location = useLocation()
+  const backgroundLocation = location.state?.backgroundLocation
+  const detailMatch = location.pathname.match(/^\/app\/anime\/([^/]+)$/)
+  const detailOverlayId = backgroundLocation ? detailMatch?.[1] : null
+  const recommendationDatabaseId = backgroundLocation
+    ? location.state?.recommendationDatabaseId
+    : null
+
   return (
-    <Routes>
+    <Routes location={backgroundLocation || location}>
       {/* 公共页面 */}
       <Route path="/" element={<Landing />} />
       <Route path="/login" element={<Login />} />
@@ -29,7 +37,15 @@ function AppRouter() {
       <Route path="/admin" element={<AdminPage />} />
 
       {/* 登录后的应用区域 */}
-      <Route path="/app" element={<AppLayout />}>
+      <Route
+        path="/app"
+        element={
+          <AppLayout
+            detailOverlayId={detailOverlayId}
+            recommendationDatabaseId={recommendationDatabaseId}
+          />
+        }
+      >
         <Route
           path="library"
           element={

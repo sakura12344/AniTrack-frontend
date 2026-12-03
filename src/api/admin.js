@@ -20,6 +20,32 @@ async function getAnime(page = 0, size = 20, keyword = "") {
   return pageResult(response.data)
 }
 
+async function exportAnime(keyword = "") {
+  const response = await api.get("/anime/export", {
+    params: keyword.trim() ? { keyword: keyword.trim() } : undefined,
+    responseType: "blob",
+    timeout: 300000,
+  })
+  return response.data
+}
+
+async function getAnimeImportTemplate() {
+  const response = await api.get("/anime/import-template", {
+    responseType: "blob",
+  })
+  return response.data
+}
+
+async function importAnime(file) {
+  const formData = new FormData()
+  formData.append("file", file)
+  const response = await api.post("/anime/import", formData, {
+    headers: { "Content-Type": "multipart/form-data" },
+    timeout: 300000,
+  })
+  return response.data?.data ?? response.data
+}
+
 async function createAnime(anime) {
   const response = await api.post("/anime", anime)
   return response.data?.data ?? response.data
@@ -149,6 +175,9 @@ export {
   deleteAdminRecommendation,
   deleteUser,
   getAnime,
+  exportAnime,
+  getAnimeImportTemplate,
+  importAnime,
   getAdminUserAnime,
   getAdminRecommendations,
   getGenres,

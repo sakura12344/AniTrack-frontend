@@ -10,7 +10,7 @@ const NAV_ITEMS = [
 
 function AdminSidebar({ section, onNavigate, counts, onLogout }) {
   return (
-    <aside className="admin-sidebar fixed inset-[0_auto_0_0] z-5246px] flex flex-col p-[30px_18px_18px] [background:#171a23] text-[#f3f4f7] max-[1050px]:w-52 max-[700px]:static max-[700px]:w-14.5 max-[700px]:flex-[0_0_58px] max-[700px]:p-[18px_7px]">
+    <aside className="admin-sidebar fixed inset-[0_auto_0_0] z-[5246px] w-61.5 max-[1050px]:w-52 max-[700px]:static max-[700px]:w-14.5 max-[700px]:flex-[0_0_58px] max-[700px]:p-[18px_7px] flex flex-col p-[30px_18px_18px] [background:#171a23] text-[#f3f4f7]">
       <Link
         to="/"
         className="admin-brand flex items-center gap-2 px-4 text-white [font:800_20px_Manrope,sans-serif] [letter-spacing:-.7px] [text-decoration:none] max-[700px]:justify-center max-[700px]:p-0"
@@ -25,7 +25,7 @@ function AdminSidebar({ section, onNavigate, counts, onLogout }) {
           </span>
         </span>
       </Link>
-      <div className="admin-nav-caption mt-[52px_10px_12px] text-[#6e7380]  [font:500_10px_DM_Mono,monospace] tracking-[1.5px] uppercase max-[700px]:hidden">
+      <div className="admin-nav-caption m-[52px_10px_12px] text-[#6e7380] [font:500_10px_DM_Mono,monospace] tracking-[1.5px] uppercase max-[700px]:hidden">
         工作台
       </div>
       {NAV_ITEMS.map(([key, icon, label]) => (

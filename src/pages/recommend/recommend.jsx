@@ -1,6 +1,9 @@
 import { useState, useMemo, useEffect } from "react"
-import { Link } from "react-router-dom"
-import { fetchMyRecommendations } from "../../api/user.js"
+import {
+  fetchMyRecommendations,
+} from "../../api/user.js"
+import { browseAnime } from "../../api/anime.js"
+import AnimeDetailLink from "../../components/AnimeDetailLink.jsx"
 
 /* ------------------------------------------------------------------ */
 /*  Categories                                                         */
@@ -12,6 +15,51 @@ const CATEGORIES = [
   { id: "top", label: "高分神作" },
   { id: "similar", label: "猜你喜欢" },
 ]
+
+async function loadRecommendationSections() {
+  const now = new Date()
+  const season = ["WINTER", "SPRING", "SUMMER", "FALL"][
+    Math.floor(now.getMonth() / 3)
+  ]
+  const toCatalogItems = (items, reason) =>
+    items.map((item) => ({
+      id: item.id,
+      title: item.title,
+      cover: item.coverImage,
+      score: item.score,
+      episodes: item.episodes,
+      status: item.status,
+      year: item.year,
+      genres: item.genres ?? [],
+      reason,
+    }))
+
+  const [trending, seasonal, topRated, similar] = await Promise.all([
+    browseAnime({ page: 1, perPage: 20, sort: "TRENDING_DESC" }),
+    browseAnime({
+      page: 1,
+      perPage: 20,
+      seasonYear: now.getFullYear(),
+      season,
+      sort: "POPULARITY_DESC",
+    }),
+    browseAnime({ page: 1, perPage: 20, sort: "SCORE_DESC" }),
+    fetchMyRecommendations(),
+  ])
+
+  return {
+    trending: toCatalogItems(trending.items, "近期讨论度与热度较高"),
+    season: toCatalogItems(
+      seasonal.items,
+      `${now.getFullYear()} 年${season}新番`,
+    ),
+    top: toCatalogItems(topRated.items, "AniList 高分作品"),
+    similar: (Array.isArray(similar) ? similar : []).map((anime) => ({
+      ...anime,
+      reason: "根据您的观看与偏好智能推荐",
+    })),
+  }
+}
 
 /* ------------------------------------------------------------------ */
 /*  Icons                                                              */
@@ -106,69 +154,76 @@ function AnimeCard({ anime }) {
   const [imgError, setImgError] = useState(false)
 
   return (
-    <Link
-      to={`/app/anime/${anime.id}`}
-      className="group block bg-white rounded-xl border border-[#e2e8f0] overflow-hidden hover:border-sky-200 hover:shadow-md transition-all duration-200 cursor-pointer"
-    >
-      {/* Cover */}
-      <div className="relative aspect-[3/4] bg-sky-50 overflow-hidden">
-        {!imgError ? (
-          <img
-            src={anime.cover}
-            alt={anime.title}
-            className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
-            onError={() => setImgError(true)}
-          />
-        ) : (
-          <div className="w-full h-full flex flex-col items-center justify-center text-sky-300">
-            <FilmIcon className="w-10 h-10 mb-2" />
-            <span className="text-xs">暂无封面</span>
-          </div>
-        )}
-
-        {/* Score Badge */}
-        <div className="absolute top-2.5 right-2.5 flex items-center gap-1 px-2 py-1 bg-black/60 backdrop-blur-sm rounded-md">
-          <StarIcon className="w-3.5 h-3.5 text-amber-400" />
-          <span className="text-xs font-bold text-white">{anime.score}</span>
-        </div>
-
-        {/* Status Badge */}
-        <div className="absolute top-2.5 left-2.5">
-          <StatusBadge status={anime.status} />
-        </div>
-
-        {/* Hover Overlay */}
-        <div className="absolute inset-0 bg-gradient-to-t from-black/70 via-transparent to-transparent opacity-0 group-hover:opacity-100 transition-opacity duration-200 flex flex-col justify-end p-3">
-          <p className="text-white text-xs line-clamp-2">{anime.reason}</p>
-        </div>
-      </div>
-
-      {/* Info */}
-      <div className="p-3">
-        <h3 className="text-sm font-semibold text-[#0f172a] truncate group-hover:text-sky-600 transition-colors duration-150">
-          {anime.title}
-        </h3>
-        <div className="flex items-center gap-1.5 mt-1.5 flex-wrap">
-          {anime.genres.slice(0, 2).map((g, i) => (
-            <span
-              key={i}
-              className="text-[10px] px-1.5 py-0.5 bg-[#f1f5f9] text-[#64748b] rounded"
-            >
-              {g}
-            </span>
-          ))}
-          {anime.genres.length > 2 && (
-            <span className="text-[10px] text-[#94a3b8]">
-              +{anime.genres.length - 2}
-            </span>
+    <div className="bg-white rounded-xl border border-[#e2e8f0] overflow-hidden hover:border-sky-200 hover:shadow-md transition-all duration-200">
+      <AnimeDetailLink
+        animeId={anime.id}
+        recommendationDatabaseId={anime.databaseAnimeId}
+        className="group block cursor-pointer"
+      >
+        {/* Cover */}
+        <div className="relative aspect-[3/4] bg-sky-50 overflow-hidden">
+          {!imgError ? (
+            <img
+              src={anime.cover}
+              alt={anime.title}
+              className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
+              onError={() => setImgError(true)}
+            />
+          ) : (
+            <div className="w-full h-full flex flex-col items-center justify-center text-sky-300">
+              <FilmIcon className="w-10 h-10 mb-2" />
+              <span className="text-xs">暂无封面</span>
+            </div>
           )}
+
+          {/* Score Badge */}
+          <div className="absolute top-2.5 right-2.5 flex items-center gap-1 px-2 py-1 bg-black/60 backdrop-blur-sm rounded-md">
+            <StarIcon className="w-3.5 h-3.5 text-amber-400" />
+            <span className="text-xs font-bold text-white">
+              {anime.score == null ? "暂无评分" : anime.score.toFixed(1)}
+            </span>
+          </div>
+
+          {/* Status Badge */}
+          <div className="absolute top-2.5 left-2.5">
+            <StatusBadge status={anime.status} />
+          </div>
+
+          {/* Hover Overlay */}
+          <div className="absolute inset-0 bg-gradient-to-t from-black/70 via-transparent to-transparent opacity-0 group-hover:opacity-100 transition-opacity duration-200 flex flex-col justify-end p-3">
+            <p className="text-white text-xs line-clamp-2">{anime.reason}</p>
+          </div>
         </div>
-        <div className="flex items-center justify-between mt-2">
-          <span className="text-xs text-[#94a3b8]">{anime.episodes} 集</span>
-          <span className="text-xs text-[#94a3b8]">{anime.year}</span>
+
+        {/* Info */}
+        <div className="p-3">
+          <h3 className="text-sm font-semibold text-[#0f172a] truncate group-hover:text-sky-600 transition-colors duration-150">
+            {anime.title}
+          </h3>
+          <div className="flex items-center gap-1.5 mt-1.5 flex-wrap">
+            {anime.genres.slice(0, 2).map((g, i) => (
+              <span
+                key={i}
+                className="text-[10px] px-1.5 py-0.5 bg-[#f1f5f9] text-[#64748b] rounded"
+              >
+                {g}
+              </span>
+            ))}
+            {anime.genres.length > 2 && (
+              <span className="text-[10px] text-[#94a3b8]">
+                +{anime.genres.length - 2}
+              </span>
+            )}
+          </div>
+          <div className="flex items-center justify-between mt-2">
+            {anime.episodes != null && (
+              <span className="text-xs text-[#94a3b8]">{anime.episodes} 集</span>
+            )}
+            <span className="text-xs text-[#94a3b8]">{anime.year ?? "年份未知"}</span>
+          </div>
         </div>
-      </div>
-    </Link>
+      </AnimeDetailLink>
+    </div>
   )
 }
 
@@ -176,51 +231,54 @@ function FeaturedCard({ anime }) {
   const [imgError, setImgError] = useState(false)
 
   return (
-    <Link
-      to={`/app/anime/${anime.id}`}
-      className="group block relative rounded-xl overflow-hidden border border-[#e2e8f0] hover:border-sky-200 hover:shadow-lg transition-all duration-200 cursor-pointer"
-    >
-      <div className="relative aspect-[16/9] bg-sky-50">
-        {!imgError ? (
-          <img
-            src={anime.cover}
-            alt={anime.title}
-            className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
-            onError={() => setImgError(true)}
-          />
-        ) : (
-          <div className="w-full h-full flex items-center justify-center text-sky-300">
-            <FilmIcon className="w-12 h-12" />
-          </div>
-        )}
-        <div className="absolute inset-0 bg-gradient-to-t from-black/80 via-black/20 to-transparent" />
+    <div className="rounded-xl overflow-hidden border border-[#e2e8f0] hover:border-sky-200 hover:shadow-lg transition-all duration-200">
+      <AnimeDetailLink
+        animeId={anime.id}
+        recommendationDatabaseId={anime.databaseAnimeId}
+        className="group block cursor-pointer"
+      >
+        <div className="relative aspect-[16/9] bg-sky-50">
+          {!imgError ? (
+            <img
+              src={anime.cover}
+              alt={anime.title}
+              className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
+              onError={() => setImgError(true)}
+            />
+          ) : (
+            <div className="w-full h-full flex items-center justify-center text-sky-300">
+              <FilmIcon className="w-12 h-12" />
+            </div>
+          )}
+          <div className="absolute inset-0 bg-gradient-to-t from-black/80 via-black/20 to-transparent" />
 
-        {/* Content */}
-        <div className="absolute bottom-0 left-0 right-0 p-4">
-          <div className="flex items-center gap-2 mb-2">
-            <StatusBadge status={anime.status} />
-            <div className="flex items-center gap-1">
-              <StarIcon className="w-3.5 h-3.5 text-amber-400" />
-              <span className="text-xs font-bold text-white">
-                {anime.score}
-              </span>
+          {/* Content */}
+          <div className="absolute bottom-0 left-0 right-0 p-4">
+            <div className="flex items-center gap-2 mb-2">
+              <StatusBadge status={anime.status} />
+              <div className="flex items-center gap-1">
+                <StarIcon className="w-3.5 h-3.5 text-amber-400" />
+                <span className="text-xs font-bold text-white">
+                  {anime.score == null ? "暂无评分" : anime.score.toFixed(1)}
+                </span>
+              </div>
+            </div>
+            <h3 className="text-lg font-bold text-white mb-1">{anime.title}</h3>
+            <p className="text-sm text-white/80 line-clamp-1">{anime.reason}</p>
+            <div className="flex items-center gap-2 mt-2">
+              {anime.genres.slice(0, 3).map((g, i) => (
+                <span
+                  key={i}
+                  className="text-[10px] px-2 py-0.5 bg-white/20 backdrop-blur-sm text-white rounded-full"
+                >
+                  {g}
+                </span>
+              ))}
             </div>
           </div>
-          <h3 className="text-lg font-bold text-white mb-1">{anime.title}</h3>
-          <p className="text-sm text-white/80 line-clamp-1">{anime.reason}</p>
-          <div className="flex items-center gap-2 mt-2">
-            {anime.genres.slice(0, 3).map((g, i) => (
-              <span
-                key={i}
-                className="text-[10px] px-2 py-0.5 bg-white/20 backdrop-blur-sm text-white rounded-full"
-              >
-                {g}
-              </span>
-            ))}
-          </div>
         </div>
-      </div>
-    </Link>
+      </AnimeDetailLink>
+    </div>
   )
 }
 
@@ -229,16 +287,21 @@ function FeaturedCard({ anime }) {
 /* ------------------------------------------------------------------ */
 function Recommend() {
   const [activeCategory, setActiveCategory] = useState("all")
-  const [recommendations, setRecommendations] = useState([])
+  const [sections, setSections] = useState({
+    trending: [],
+    season: [],
+    top: [],
+    similar: [],
+  })
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState("")
-
+  const [actionError, setActionError] = useState("")
   useEffect(() => {
     let cancelled = false
-    fetchMyRecommendations()
-      .then((list) => {
+    loadRecommendationSections()
+      .then((loadedSections) => {
         if (cancelled) return
-        setRecommendations(Array.isArray(list) ? list : [])
+        setSections(loadedSections)
       })
       .catch(() => {
         if (!cancelled) setError("推荐加载失败，请稍后重试")
@@ -251,36 +314,89 @@ function Recommend() {
     }
   }, [])
 
+  useEffect(() => {
+    let active = true
+    function handleRecommendationExcluded(event) {
+      const excludedId = String(event.detail?.animeId ?? "")
+      if (!excludedId) return
+      setActionError("")
+      setSections((current) => ({
+        ...current,
+        similar: current.similar.filter(
+          (anime) => String(anime.databaseAnimeId) !== excludedId,
+        ),
+      }))
+      fetchMyRecommendations()
+        .then((recommendations) => {
+          if (!active) return
+          setSections((current) => ({
+            ...current,
+            similar: (Array.isArray(recommendations) ? recommendations : []).map(
+              (anime) => ({
+                ...anime,
+                reason: "根据您的观看与偏好智能推荐",
+              }),
+            ),
+          }))
+        })
+        .catch((refreshError) => {
+          if (!active) return
+          console.error("屏蔽后刷新推荐列表失败:", refreshError)
+          setActionError("作品已屏蔽，但刷新推荐列表失败，请重新加载")
+        })
+    }
+
+    window.addEventListener(
+      "recommendationExcluded",
+      handleRecommendationExcluded,
+    )
+    return () =>
+      {
+        active = false
+        window.removeEventListener(
+          "recommendationExcluded",
+          handleRecommendationExcluded,
+        )
+      }
+  }, [])
+
   const withMeta = useMemo(() => {
-    return recommendations.map((anime) => {
-      const categories = ["trending", "similar"]
-      const score = typeof anime.score === "number" ? anime.score : null
-      if (score !== null && score >= 9) categories.push("top")
-      if (
-        anime.status === "RELEASING" ||
-        anime.status === "NOT_YET_RELEASED"
-      ) {
-        categories.push("season")
-      }
-      return {
-        ...anime,
-        score,
-        reason: "根据您的观看与偏好智能推荐",
-        category: categories,
-      }
-    })
-  }, [recommendations])
+    const merged = new Map()
+    for (const anime of [
+      ...sections.trending,
+      ...sections.season,
+      ...sections.top,
+      ...sections.similar,
+    ]) {
+      const key = String(anime.id)
+      const existing = merged.get(key)
+      merged.set(
+        key,
+        existing
+          ? {
+              ...existing,
+              databaseAnimeId:
+                anime.databaseAnimeId ?? existing.databaseAnimeId,
+            }
+          : anime,
+      )
+    }
+    return [...merged.values()].sort((a, b) =>
+      (a.title ?? "").localeCompare(b.title ?? "", "zh-CN", {
+        numeric: true,
+        sensitivity: "base",
+      }),
+    )
+  }, [sections])
 
   const filtered = useMemo(() => {
     if (activeCategory === "all") return withMeta
-    return withMeta.filter((a) => a.category.includes(activeCategory))
-  }, [activeCategory, withMeta])
+    return sections[activeCategory] ?? []
+  }, [activeCategory, sections, withMeta])
 
   const featured = useMemo(() => {
-    return [...withMeta]
-      .sort((a, b) => (b.score ?? 0) - (a.score ?? 0))
-      .slice(0, 2)
-  }, [withMeta])
+    return sections.top.slice(0, 2)
+  }, [sections.top])
 
   return (
     <div className="max-w-6xl mx-auto">
@@ -297,7 +413,6 @@ function Recommend() {
           为您精选的番剧推荐，发现下一部心动之作
         </p>
       </div>
-
       {loading ? (
         <div className="flex flex-col items-center justify-center py-24 text-center">
           <div className="w-10 h-10 rounded-full border-4 border-sky-200 border-t-sky-500 animate-spin mb-4" />
@@ -314,10 +429,8 @@ function Recommend() {
             onClick={() => {
               setLoading(true)
               setError("")
-              fetchMyRecommendations()
-                .then((list) =>
-                  setRecommendations(Array.isArray(list) ? list : []),
-                )
+              loadRecommendationSections()
+                .then(setSections)
                 .catch(() => setError("推荐加载失败，请稍后重试"))
                 .finally(() => setLoading(false))
             }}
@@ -328,6 +441,14 @@ function Recommend() {
         </div>
       ) : (
         <>
+          {actionError && (
+            <p
+              role="alert"
+              className="mb-4 rounded-lg bg-rose-50 px-4 py-3 text-sm text-rose-600"
+            >
+              {actionError}
+            </p>
+          )}
           {/* Featured Section */}
           {featured.length > 0 && (
             <div className="mb-8">
@@ -337,7 +458,10 @@ function Recommend() {
               </h2>
               <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                 {featured.map((a) => (
-                  <FeaturedCard key={a.id} anime={a} />
+                  <FeaturedCard
+                    key={a.id}
+                    anime={a}
+                  />
                 ))}
               </div>
             </div>
@@ -376,7 +500,10 @@ function Recommend() {
           {filtered.length > 0 ? (
             <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 gap-4 mb-8">
               {filtered.map((anime) => (
-                <AnimeCard key={anime.id} anime={anime} />
+                <AnimeCard
+                  key={anime.id}
+                  anime={anime}
+                />
               ))}
             </div>
           ) : (

@@ -1,5 +1,5 @@
 import { useState, useRef, useEffect } from "react"
-import { Link } from "react-router-dom"
+import AnimeDetailLink from "../../components/AnimeDetailLink.jsx"
 
 /* ------------------------------------------------------------------ */
 /*  Mock Data                                                          */
@@ -427,8 +427,8 @@ function AnimeMiniCard({ anime }) {
   const [imgError, setImgError] = useState(false)
 
   return (
-    <Link
-      to={`/app/anime/${anime.id}`}
+    <AnimeDetailLink
+      animeId={anime.id}
       className="group flex items-center gap-3 p-2.5 rounded-xl bg-white border border-[#e2e8f0] hover:border-sky-200 hover:shadow-sm transition-all duration-200 cursor-pointer"
     >
       <div className="w-12 h-16 rounded-lg bg-sky-100 overflow-hidden shrink-0">
@@ -464,7 +464,7 @@ function AnimeMiniCard({ anime }) {
           ))}
         </div>
       </div>
-    </Link>
+    </AnimeDetailLink>
   )
 }
 

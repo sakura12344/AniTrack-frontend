@@ -1,7 +1,13 @@
 import { useState, useRef, useEffect, useCallback } from "react"
 import { Outlet, Link, useLocation, useNavigate } from "react-router-dom"
 import { getCurrentUser, logout as authLogout } from "../api/auth.js"
-import { fetchPreferences, savePreferences, uploadAvatar } from "../api/user.js"
+import {
+  fetchPreferences,
+  savePreferences,
+  updateDisplayName,
+  uploadAvatar,
+} from "../api/user.js"
+import AnimeDetail from "../pages/AnimeDetailPage/index.jsx"
 
 const navItems = [
   { path: "library", label: "番剧浏览", icon: LibraryIcon },
@@ -10,13 +16,9 @@ const navItems = [
   { path: "history", label: "观看历史", icon: HistoryIcon },
   { path: "stats", label: "个人统计", icon: StatsIcon },
   { path: "recommend", label: "动漫推荐", icon: RecommendIcon },
-  { path: "ai-chat", label: "智能推番", icon: AiChatIcon },
-  { path: "notifications", label: "更新提醒", icon: NotificationsIcon },
-]
-
-const extNavItems = [
-  { path: "comment-analysis", label: "评论分析", icon: CommentIcon },
-  { path: "relation-graph", label: "作品关系图", icon: GlobeIcon },
+  // 以下功能开发完成后开放
+  // { path: "ai-chat", label: "智能推番", icon: AiChatIcon },
+  // { path: "notifications", label: "更新提醒", icon: NotificationsIcon },
 ]
 
 function LibraryIcon() {
@@ -372,7 +374,7 @@ function normalizeAdultFilter(value) {
   }
 }
 
-function AppLayout() {
+function AppLayout({ detailOverlayId, recommendationDatabaseId }) {
   const location = useLocation()
   const navigate = useNavigate()
   const [expanded, setExpanded] = useState(true)
@@ -385,6 +387,7 @@ function AppLayout() {
   const [avatarFile, setAvatarFile] = useState(null)
   const [avatarPreview, setAvatarPreview] = useState("")
   const [avatarSaving, setAvatarSaving] = useState(false)
+  const [profileName, setProfileName] = useState("")
   const [profileError, setProfileError] = useState("")
   const [adultFilter, setAdultFilter] = useState(
     () => normalizeAdultFilter(localStorage.getItem("adultFilter")),
@@ -412,6 +415,7 @@ function AppLayout() {
     setPopoverOpen(false)
     const user = getCurrentUser()
     setCurrentUser(user)
+    setProfileName(user?.displayName ?? user?.username ?? "")
     setAvatarFile(null)
     setAvatarPreview(user?.avatarUrl || "")
     setProfileError("")
@@ -446,33 +450,62 @@ function AppLayout() {
     setAvatarPreview(URL.createObjectURL(file))
   }, [currentUser])
 
-  const handleSaveAvatar = useCallback(async () => {
-    if (!avatarFile || avatarSaving) return
+  const handleSaveProfile = useCallback(async () => {
+    if (avatarSaving) return
+    const displayName = profileName.trim()
+    if (!displayName) {
+      setProfileError("显示名称不能为空")
+      return
+    }
+    if (displayName.length > 50) {
+      setProfileError("显示名称不能超过 50 个字符")
+      return
+    }
+    const displayNameChanged =
+      displayName !== (currentUser?.displayName ?? currentUser?.username ?? "")
+    if (!avatarFile && !displayNameChanged) return
+
     setAvatarSaving(true)
     setProfileError("")
     try {
-      const updatedUser = await uploadAvatar(avatarFile, currentUser?.userId ?? currentUser?.id)
-      if (!updatedUser?.avatarUrl) {
-        throw new Error("服务器未返回头像地址，请稍后重试")
+      let storedUser = currentUser
+      if (displayNameChanged) {
+        const updatedUser = await updateDisplayName(displayName)
+        storedUser = {
+          ...storedUser,
+          displayName: updatedUser?.displayName ?? displayName,
+        }
+        localStorage.setItem("currentUser", JSON.stringify(storedUser))
+        setCurrentUser(storedUser)
       }
-      const storedUser = {
-        ...currentUser,
-        userId: currentUser?.userId ?? updatedUser.id,
-        id: currentUser?.id ?? updatedUser.id,
-        username: updatedUser.username ?? currentUser?.username,
-        avatarUrl: updatedUser.avatarUrl,
+
+      if (avatarFile) {
+        const updatedUser = await uploadAvatar(
+          avatarFile,
+          currentUser?.userId ?? currentUser?.id,
+        )
+        if (!updatedUser?.avatarUrl) {
+          throw new Error("服务器未返回头像地址，请稍后重试")
+        }
+        storedUser = {
+          ...storedUser,
+          userId: storedUser?.userId ?? updatedUser.id,
+          id: storedUser?.id ?? updatedUser.id,
+          avatarUrl: updatedUser.avatarUrl,
+        }
       }
+
       localStorage.setItem("currentUser", JSON.stringify(storedUser))
       setCurrentUser(storedUser)
       setAvatarFile(null)
-      setAvatarPreview(updatedUser.avatarUrl)
+      setAvatarPreview(storedUser.avatarUrl || "")
       setProfileOpen(false)
     } catch (error) {
-      setProfileError(error.message || "头像上传失败，请稍后重试")
+      setProfileError(error.message || "个人资料保存失败，请稍后重试")
     } finally {
       setAvatarSaving(false)
     }
-  }, [avatarFile, avatarSaving, currentUser])
+  }, [avatarFile, avatarSaving, currentUser, profileName])
 
   useEffect(() => {
     return () => {
@@ -587,7 +620,7 @@ function AppLayout() {
 
   const sidebarWidth = expanded ? 240 : 64
 
-  function NavLink({ item, isExt }) {
+  function NavLink({ item }) {
     const isActive = location.pathname === `/app/${item.path}`
     return (
       <li className={`group ${expanded ? "" : "flex justify-center"}`}>
@@ -598,9 +631,7 @@ function AppLayout() {
           } ${
             isActive
               ? "bg-sky-100 text-sky-700"
-              : isExt
-                ? "text-[#64748b] hover:bg-sky-50 hover:text-sky-700"
-                : "text-sky-700 hover:bg-sky-50"
+              : "text-sky-700 hover:bg-sky-50"
           }`}
           onClick={closeDrawer}
         >
@@ -646,15 +677,6 @@ function AppLayout() {
               <NavLink key={item.path} item={item} />
             ))}
           </ul>
-          <div className="my-3 border-t border-[#e2e8f0]" />
-          <p className="px-3 mb-2 text-xs font-semibold text-[#64748b] uppercase tracking-wider">
-            扩展功能
-          </p>
-          <ul className="flex flex-col gap-1">
-            {extNavItems.map((item, idx) => (
-              <NavLink key={idx} item={item} isExt />
-            ))}
-          </ul>
         </nav>
         <div className="border-t border-[#e2e8f0] px-3 py-3">
           <button
@@ -666,7 +688,7 @@ function AppLayout() {
             </div>
             <div className="min-w-0">
               <p className="text-sm font-semibold text-[#0f172a] truncate">
-                用户
+                {currentUser?.displayName || currentUser?.username || "用户"}
               </p>
               <p className="text-xs text-[#64748b] truncate">退出登录</p>
             </div>
@@ -723,19 +745,7 @@ function AppLayout() {
               <NavLink key={item.path} item={item} />
             ))}
           </ul>
-          <div
-            className={`my-3 border-t border-[#e2e8f0] ${expanded ? "" : "hidden"}`}
-          />
-          <p
-            className={`px-3 mb-2 text-xs font-semibold text-[#64748b] uppercase tracking-wider ${expanded ? "" : "hidden"}`}
-          >
-            扩展功能
-          </p>
-          <ul className="flex flex-col gap-1">
-            {extNavItems.map((item, idx) => (
-              <NavLink key={idx} item={item} isExt />
-            ))}
-          </ul>
+        
         </nav>
 
         <div
@@ -763,14 +773,14 @@ function AppLayout() {
             {expanded && (
               <div className="min-w-0">
                 <p className="text-sm font-semibold text-[#0f172a] truncate">
-                  {currentUser?.username || "用户"}
+                  {currentUser?.displayName || currentUser?.username || "用户"}
                 </p>
                 <p className="text-xs text-[#64748b] truncate">account menu</p>
               </div>
             )}
             {!expanded && (
               <span className="absolute left-full top-1/2 -translate-y-1/2 ml-2 px-2.5 py-1 bg-[#0f172a] text-white text-xs font-semibold rounded-md whitespace-nowrap opacity-0 invisible group-hover:opacity-100 group-hover:visible transition-opacity duration-150 z-50 pointer-events-none">
-                {currentUser?.username || "用户"}
+                {currentUser?.displayName || currentUser?.username || "用户"}
               </span>
             )}
           </button>
@@ -816,7 +826,9 @@ function AppLayout() {
       {profileOpen && (
         <div
           className="fixed inset-0 z-60 flex items-center justify-center bg-black/30"
-          onClick={closeProfile}
+          onPointerDown={(event) => {
+            if (event.target === event.currentTarget) closeProfile()
+          }}
         >
           <div
             className="w-[400px] max-w-4xl mx-4 bg-white rounded-2xl border border-[#e2e8f0] shadow-xl"
@@ -876,23 +888,34 @@ function AppLayout() {
                 </p>
               )}
               <div className="mb-4">
-                <label className="block text-xs font-medium text-[#64748b] mb-1.5">
+                <label
+                  htmlFor="profile-display-name"
+                  className="block text-xs font-medium text-[#64748b] mb-1.5"
+                >
                   显示名称
                 </label>
                 <input
+                  id="profile-display-name"
                   type="text"
-                  defaultValue="用户昵称"
+                  value={profileName}
+                  onChange={(event) => setProfileName(event.target.value)}
+                  maxLength={50}
                   className="w-full px-3 py-2.5 rounded-lg border border-[#e2e8f0] text-sm text-[#0f172a] bg-white focus:outline-none focus:border-sky-400 transition-colors duration-150"
                   autoComplete="name"
                 />
               </div>
               <div className="mb-6">
-                <label className="block text-xs font-medium text-[#64748b] mb-1.5">
+                <label
+                  htmlFor="profile-username"
+                  className="block text-xs font-medium text-[#64748b] mb-1.5"
+                >
                   用户名
                 </label>
                 <input
+                  id="profile-username"
                   type="text"
-                  defaultValue="username"
+                  value={currentUser?.username || ""}
+                  readOnly
                   className="w-full px-3 py-2.5 rounded-lg border border-[#e2e8f0] text-sm text-[#0f172a] bg-white focus:outline-none focus:border-sky-400 transition-colors duration-150"
                   autoComplete="username"
                 />
@@ -907,11 +930,18 @@ function AppLayout() {
                 </button>
                 <button
                   type="button"
-                  onClick={handleSaveAvatar}
-                  disabled={!avatarFile || avatarSaving}
+                  onClick={handleSaveProfile}
+                  disabled={
+                    (!avatarFile &&
+                      profileName.trim() ===
+                        (currentUser?.displayName ??
+                          currentUser?.username ??
+                          "")) ||
+                    avatarSaving
+                  }
                   className="px-4 py-2 rounded-lg text-sm font-medium text-white bg-black transition-colors duration-150 cursor-pointer min-h-9 disabled:opacity-50 disabled:cursor-not-allowed"
                 >
-                  {avatarSaving ? "上传中..." : "保存"}
+                  {avatarSaving ? "保存中..." : "保存"}
                 </button>
               </div>
             </div>
@@ -923,7 +953,9 @@ function AppLayout() {
       {settingsOpen && (
         <div
           className="fixed inset-0 z-60 flex items-center justify-center bg-black/30"
-          onClick={closeSettings}
+          onPointerDown={(event) => {
+            if (event.target === event.currentTarget) closeSettings()
+          }}
         >
           <div
             className="w-full max-w-210 h-155 max-h-[calc(100vh-32px)] mx-4 bg-white rounded-2xl border border-[#e2e8f0] shadow-xl flex flex-col overflow-hidden"
@@ -1239,6 +1271,14 @@ function AppLayout() {
           <Outlet />
         </main>
       </div>
+      {detailOverlayId && (
+        <div className="fixed inset-0 z-[70] overflow-y-auto bg-[#f8fafc]">
+          <AnimeDetail
+            animeId={detailOverlayId}
+            recommendationDatabaseId={recommendationDatabaseId}
+          />
+        </div>
+      )}
     </div>
   )
 }

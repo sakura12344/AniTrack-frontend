@@ -58,6 +58,7 @@ async function login(username, password) {
     userId: auth.userId,
     id: auth.userId,
     username: auth.username,
+    displayName: auth.user.displayName ?? auth.username,
     email: auth.email,
     role: auth.user.role,
     avatarUrl: auth.user.avatarUrl ?? null,

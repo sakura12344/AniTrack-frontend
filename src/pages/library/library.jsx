@@ -1,8 +1,8 @@
 import { useState, useEffect, useRef } from "react"
-import { Link } from "react-router-dom"
 import { browseAnime, fetchGenres } from "../../api/anime.js"
 import { fetchFavoriteAniListIds, toggleCollection } from "../../api/user.js"
 import useCollectionStore from "../../store/useCollectionStore.js"
+import AnimeDetailLink from "../../components/AnimeDetailLink.jsx"
 
 const ITEMS_PER_PAGE = 20
 const CURRENT_YEAR = new Date().getFullYear()
@@ -31,8 +31,8 @@ function AnimeCard({ anime, isFavorited, onToggleFavorite }) {
   const [imgError, setImgError] = useState(false)
 
   return (
-    <Link
-      to={`/app/anime/${anime.id}`}
+    <AnimeDetailLink
+      animeId={anime.id}
       className="block bg-white rounded-lg border border-[#e2e8f0] p-3 hover:shadow-md transition-shadow duration-150"
     >
       <div className="relative w-full aspect-[3/4] rounded-lg bg-sky-50 overflow-hidden mb-3">
@@ -82,10 +82,11 @@ function AnimeCard({ anime, isFavorited, onToggleFavorite }) {
       </p>
       <div className="flex items-center text-xs">
         <span className="text-[#94a3b8]">
-          {anime.episodes} 集 · {anime.statusDesc || anime.status}
+          {anime.episodes != null && `${anime.episodes} 集 · `}
+          {anime.statusDesc || anime.status}
         </span>
       </div>
-    </Link>
+    </AnimeDetailLink>
   )
 }
 
@@ -384,8 +385,9 @@ function Library() {
 
         {/* Results Count */}
         <p className="text-sm text-[#64748b] mb-3">
-          {loading ? "加载中..." : `共找到 ${total} 部动漫`}
-          {!loading && lastPage > 1 && ` · 第 ${currentPage}/${lastPage} 页`}
+          {loading
+            ? "加载中..."
+            : `共找到 ${total} 部动漫${lastPage > 1 ? ` · 第 ${currentPage}/${lastPage} 页` : ""}`}
         </p>
 
         {/* Loading State */}

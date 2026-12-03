@@ -1,5 +1,5 @@
 import { useState, useMemo } from "react"
-import { Link } from "react-router-dom"
+import AnimeDetailLink from "../../components/AnimeDetailLink.jsx"
 
 /* ------------------------------------------------------------------ */
 /*  Mock Data                                                          */
@@ -222,8 +222,8 @@ function NotificationItem({ item, onToggleRead, onDelete }) {
       }`}
     >
       {/* Cover */}
-      <Link
-        to={`/app/anime/${item.animeId}`}
+      <AnimeDetailLink
+        animeId={item.animeId}
         className="shrink-0 w-16 h-22 overflow-hidden rounded-lg bg-sky-100 ring-1 ring-[#e2e8f0]"
       >
         {item.coverImage && !imgError ? (
@@ -238,18 +238,18 @@ function NotificationItem({ item, onToggleRead, onDelete }) {
             <FilmIcon className="w-6 h-6" />
           </div>
         )}
-      </Link>
+      </AnimeDetailLink>
 
       {/* Content */}
       <div className="flex-1 min-w-0 flex flex-col justify-center gap-1">
         <div className="flex items-start justify-between gap-2">
           <div className="min-w-0">
-            <Link
-              to={`/app/anime/${item.animeId}`}
+            <AnimeDetailLink
+              animeId={item.animeId}
               className="text-sm font-semibold text-[#0f172a] hover:text-sky-600 transition-colors duration-150"
             >
               {item.title}
-            </Link>
+            </AnimeDetailLink>
             <p className="text-sm text-[#475569] mt-0.5">{item.message}</p>
           </div>
           {!item.isRead && (

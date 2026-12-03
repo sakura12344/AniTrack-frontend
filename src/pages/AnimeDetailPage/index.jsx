@@ -3,6 +3,7 @@ import { useParams, useNavigate } from "react-router-dom"
 import { fetchAnimeDetail } from "../../api/anime.js"
 import {
   toggleCollection,
+  excludeRecommendation,
   fetchLibraryRecord,
   saveLibraryRecord,
   updateUserAnimeRating,
@@ -23,8 +24,9 @@ function formatWatchTime(minutes) {
   return `${hours} 小时 ${remainingMinutes} 分钟`
 }
 
-function AnimeDetail() {
-  const { id } = useParams()
+function AnimeDetail({ animeId, recommendationDatabaseId }) {
+  const { id: routeId } = useParams()
+  const id = animeId ?? routeId
   const navigate = useNavigate()
   const [anime, setAnime] = useState(null)
   const [loading, setLoading] = useState(true)
@@ -44,6 +46,8 @@ function AnimeDetail() {
   const [noteLoading, setNoteLoading] = useState(true)
   const [noteSaving, setNoteSaving] = useState(false)
   const [imageSubmitting, setImageSubmitting] = useState(false)
+  const [excludingRecommendation, setExcludingRecommendation] = useState(false)
+  const [recommendationError, setRecommendationError] = useState("")
   const isFavorited = useCollectionStore((s) => s.isFavorited(id))
   const toggleStoreFavorite = useCollectionStore((s) => s.toggleFavorite)
   const currentUserId = (() => {
@@ -207,6 +211,27 @@ function AnimeDetail() {
       toggleStoreFavorite(anime.id)
     } finally {
       setToggling(false)
+    }
+  }
+
+  const handleExcludeRecommendation = async () => {
+    if (!recommendationDatabaseId || excludingRecommendation) return
+
+    setExcludingRecommendation(true)
+    setRecommendationError("")
+    try {
+      await excludeRecommendation(recommendationDatabaseId)
+      window.dispatchEvent(
+        new CustomEvent("recommendationExcluded", {
+          detail: { animeId: recommendationDatabaseId },
+        }),
+      )
+      navigate(-1)
+    } catch (err) {
+      console.error("屏蔽推荐失败:", err)
+      setRecommendationError(err?.message || "屏蔽失败，请稍后重试")
+    } finally {
+      setExcludingRecommendation(false)
     }
   }
 
@@ -431,9 +456,27 @@ function AnimeDetail() {
                 R18
               </span>
             )}
+            {recommendationDatabaseId && (
+              <button
+                type="button"
+                onClick={handleExcludeRecommendation}
+                disabled={excludingRecommendation}
+                className="px-3 py-1.5 rounded-lg text-sm font-medium bg-white/80 backdrop-blur-md text-[#475569] border border-[#e2e8f0] hover:border-rose-200 hover:bg-rose-50 hover:text-rose-600 disabled:opacity-60 transition-colors"
+              >
+                {excludingRecommendation ? "正在屏蔽..." : "不感兴趣"}
+              </button>
+            )}
           </div>
         </div>
       </header>
+      {recommendationError && (
+        <p
+          role="alert"
+          className="max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 mt-3 text-sm text-rose-600"
+        >
+          {recommendationError}
+        </p>
+      )}
 
       {/* ═══ 主体内容 ═══ */}
       <main className="max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 -mt-28 relative z-10">
@@ -587,7 +630,6 @@ function AnimeDetail() {
                           / <strong>{anime.episodes}</strong> 集
                         </>
                       )}
-                      {anime.episodes == null && <> 集</>}
                     </span>
                     <span className="text-xs text-[#64748b]">
                       {anime.episodes != null

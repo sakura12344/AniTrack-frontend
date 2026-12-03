@@ -46,6 +46,7 @@ async function browseAnime(
   {
     page = 1,
     perPage = 20,
+    sort = "POPULARITY_DESC",
     keyword,
     genre,
     seasonYear,
@@ -68,7 +69,7 @@ async function browseAnime(
       seasonYear: seasonYear ? Number(seasonYear) : undefined,
       season: season || undefined,
       status: status || undefined,
-      sort: "POPULARITY_DESC",
+      sort,
       adultFilter,
       excludeUnlicensed,
     },

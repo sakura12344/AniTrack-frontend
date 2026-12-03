@@ -1,9 +1,12 @@
-import { useEffect, useState } from "react"
+import { useEffect, useRef, useState } from "react"
 import {
   createAnime,
   deleteAnime,
+  exportAnime,
+  getAnimeImportTemplate,
   getAnime,
   getGenres,
+  importAnime,
   setAnimeGenres,
   updateAnime,
 } from "../../api/admin.js"
@@ -57,7 +60,13 @@ function AnimeManagementPage({ onCountChange }) {
   const [modalOpen, setModalOpen] = useState(false)
   const [form, setForm] = useState(EMPTY_ANIME)
   const [saving, setSaving] = useState(false)
+  const [exporting, setExporting] = useState(false)
+  const [importing, setImporting] = useState(false)
+  const [loadingTemplate, setLoadingTemplate] = useState(false)
+  const [exportDownload, setExportDownload] = useState(null)
+  const [templateDownload, setTemplateDownload] = useState(null)
   const [deletingId, setDeletingId] = useState(null)
+  const fileInputRef = useRef(null)
 
   async function refresh() {
     const result = await getAnime(pageNumber, PAGE_SIZE, appliedSearch)
@@ -112,6 +121,16 @@ function AnimeManagementPage({ onCountChange }) {
       active = false
     }
   }, [])
+
+  useEffect(() => {
+    if (!exportDownload) return undefined
+    return () => URL.revokeObjectURL(exportDownload.url)
+  }, [exportDownload])
+
+  useEffect(() => {
+    if (!templateDownload) return undefined
+    return () => URL.revokeObjectURL(templateDownload.url)
+  }, [templateDownload])
 
   function openCreate() {
     setEditing(null)
@@ -218,6 +237,80 @@ function AnimeManagementPage({ onCountChange }) {
     }
   }
 
+  async function handleExport() {
+    setExporting(true)
+    setExportDownload(null)
+    setError("")
+    setNotice("")
+    try {
+      const file = await exportAnime(appliedSearch)
+      if (!(file instanceof Blob) || file.size === 0) {
+        throw new Error("导出文件为空，请稍后重试")
+      }
+      const url = URL.createObjectURL(file)
+      const filename = `anitrack-anime-${new Date().toISOString().slice(0, 10)}.xlsx`
+      setExportDownload({ url, filename })
+      setNotice("Excel 文件已生成，请点击下载")
+    } catch (exportError) {
+      setError(exportError.message || "导出动漫数据失败")
+    } finally {
+      setExporting(false)
+    }
+  }
+
+  async function handleTemplateDownload() {
+    setLoadingTemplate(true)
+    setTemplateDownload(null)
+    setError("")
+    setNotice("")
+    try {
+      const file = await getAnimeImportTemplate()
+      if (!(file instanceof Blob) || file.size === 0) {
+        throw new Error("导入模板为空，请稍后重试")
+      }
+      const url = URL.createObjectURL(file)
+      setTemplateDownload({ url, filename: "anime-import-template.xlsx" })
+      setNotice("导入模板已生成，请点击下载")
+    } catch (templateError) {
+      setError(templateError.message || "获取导入模板失败")
+    } finally {
+      setLoadingTemplate(false)
+    }
+  }
+
+  async function handleImport(event) {
+    const file = event.target.files?.[0]
+    event.target.value = ""
+    if (!file) return
+
+    setImporting(true)
+    setError("")
+    setNotice("")
+    try {
+      const result = await importAnime(file)
+      setNotice(
+        `导入完成：新增 ${result.importedCount} 条，跳过重复 ${result.duplicateCount} 条`,
+      )
+      if (pageNumber === 0) {
+        setLoading(true)
+        try {
+          await refresh()
+        } catch (refreshError) {
+          setError(`导入成功，但刷新目录失败：${refreshError.message}`)
+        } finally {
+          setLoading(false)
+        }
+      } else {
+        setLoading(true)
+        setPageNumber(0)
+      }
+    } catch (importError) {
+      setError(importError.message || "导入动漫数据失败")
+    } finally {
+      setImporting(false)
+    }
+  }
+
   return (
     <>
       <div className="admin-page-heading flexjustify-cjustify-between] [marggap-427px]">
@@ -232,12 +325,64 @@ function AnimeManagementPage({ onCountChange }) {
             管理作品目录、别名与类型关联。
           </p>
         </div>
-        <button
-          className="admin-add-button p-[11px_16px] [border:0] rounded-[7px] text-[#1b2513] [background:#b9f36a] [font:700_12px_DM_Sans,sans-serif] cursor-pointer"
-          onClick={openCreate}
-        >
-          ＋ 新增动漫
-        </button>
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            className={SECONDARY}
+            onClick={handleExport}
+            disabled={exporting}
+          >
+            {exporting ? "导出中…" : "导出 Excel"}
+          </button>
+          <button
+            type="button"
+            className={SECONDARY}
+            onClick={handleTemplateDownload}
+            disabled={loadingTemplate}
+          >
+            {loadingTemplate ? "模板生成中…" : "获取导入模板"}
+          </button>
+          {templateDownload && (
+            <a
+              className={SECONDARY}
+              href={templateDownload.url}
+              download={templateDownload.filename}
+            >
+              下载导入模板
+            </a>
+          )}
+          <button
+            type="button"
+            className={SECONDARY}
+            onClick={() => fileInputRef.current?.click()}
+            disabled={importing}
+          >
+            {importing ? "导入中…" : "导入 Excel"}
+          </button>
+          <input
+            ref={fileInputRef}
+            type="file"
+            accept=".xlsx,.xls"
+            onChange={handleImport}
+            className="hidden"
+          />
+          {exportDownload && (
+            <a
+              className={SECONDARY}
+              href={exportDownload.url}
+              download={exportDownload.filename}
+            >
+              下载 Excel
+            </a>
+          )}
+          <button
+            type="button"
+            className="admin-add-button p-[11px_16px] [border:0] rounded-[7px] text-[#1b2513] [background:#b9f36a] [font:700_12px_DM_Sans,sans-serif] cursor-pointer"
+            onClick={openCreate}
+          >
+            ＋ 新增动漫
+          </button>
+        </div>
       </div>
 
       <section className="admin-stat-grid grid grid-cols-3 gap-3.5 mb-5.75 max-[700px]:gap-1.75">

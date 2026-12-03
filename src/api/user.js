@@ -123,6 +123,18 @@ async function uploadAvatar(file, userId = getCurrentUserId()) {
   return unwrapResponseData(response.data)
 }
 
+async function updateDisplayName(displayName) {
+  const normalizedName = typeof displayName === "string" ? displayName.trim() : ""
+  if (!normalizedName) {
+    throw new Error("显示名称不能为空")
+  }
+
+  const response = await api.put("/user/me/display-name", {
+    displayName: normalizedName,
+  })
+  return unwrapResponseData(response.data)
+}
+
 async function fetchCollection(page = 1, pageSize = 100) {
   const userId = getCurrentUserId()
   if (!userId) return { items: [], currentPage: 1, lastPage: 1, total: 0 }
@@ -467,10 +479,18 @@ async function fetchMyRecommendations() {
     .filter(Boolean)
 }
 
+async function excludeRecommendation(animeId) {
+  if (!animeId) {
+    throw new Error("缺少动漫数据库 ID，无法屏蔽推荐")
+  }
+  await api.post(`/recommendations/me/exclusions/${animeId}`)
+}
+
 export {
   fetchPreferences,
   savePreferences,
   uploadAvatar,
+  updateDisplayName,
   fetchCollection,
   fetchFavoriteAniListIds,
   toggleCollection,
@@ -492,4 +512,5 @@ export {
   fetchFavorites,
   fetchWatchingCards,
   fetchMyRecommendations,
+  excludeRecommendation,
 }

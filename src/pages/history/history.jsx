@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react"
 import { Link } from "react-router-dom"
 import { fetchRecentHistory } from "../../api/user.js"
+import AnimeDetailLink from "../../components/AnimeDetailLink.jsx"
 
 function formatDateLabel(date) {
   const now = new Date()
@@ -112,8 +113,8 @@ function ContinueCard({ item }) {
       : 0
 
   return (
-    <Link
-      to={`/app/anime/${item.id}`}
+    <AnimeDetailLink
+      animeId={item.id}
       className="group w-40 shrink-0 cursor-pointer"
     >
       <div className="relative aspect-[3/4] rounded-xl overflow-hidden bg-sky-50 shadow-sm ring-1 ring-[#e2e8f0] transition-shadow duration-200 group-hover:shadow-md">
@@ -148,7 +149,7 @@ function ContinueCard({ item }) {
           style={{ width: `${pct}%` }}
         />
       </div>
-    </Link>
+    </AnimeDetailLink>
   )
 }
 
@@ -156,8 +157,8 @@ function HistoryItem({ item }) {
   const [imgError, setImgError] = useState(false)
 
   return (
-    <Link
-      to={`/app/anime/${item.id}`}
+    <AnimeDetailLink
+      animeId={item.id}
       className="group flex gap-4 rounded-xl border border-[#e2e8f0] bg-white p-3 shadow-sm hover:shadow-md hover:border-[#e0f2fe] transition-all duration-150 cursor-pointer"
     >
       <div className="relative w-16 h-22 shrink-0 overflow-hidden rounded-lg bg-sky-50 ring-1 ring-[#e2e8f0]">
@@ -189,7 +190,7 @@ function HistoryItem({ item }) {
       <span className="self-center text-[#94a3b8] group-hover:text-sky-500 transition-colors">
         <PlayIcon className="w-4 h-4" />
       </span>
-    </Link>
+    </AnimeDetailLink>
   )
 }
 
